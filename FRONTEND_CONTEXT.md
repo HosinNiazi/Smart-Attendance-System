@@ -1,6 +1,8 @@
 # Hozorban Smart Attendance System - Frontend Complete Context
 
 > **Purpose**: Complete technical documentation for the React/Vite/Bootstrap frontend so other agents can understand, extend, or rebuild the UI layer without ambiguity.
+>
+> **Status**: reviewed against the current code on 2026-11-30 (۱۴۰۵/۰۹/۰۹).
 
 ---
 
@@ -9,13 +11,14 @@
 | Aspect | Detail |
 |--------|--------|
 | **Product Name** | حضوربان (Hozorban) — Smart Attendance System |
-| **Stack** | React 18, Vite 7, Bootstrap 5 (RTL), Bootstrap Icons, `@vladmandic/face-api` (face recognition), Web Audio API (voice) |
+| **Stack** | React 19, Vite 7, Bootstrap 5 (RTL), Bootstrap Icons, `@vladmandic/face-api` (face recognition), Web Audio API (voice), WebAuthn (`@simplewebauthn/browser`) |
 | **Language** | Persian (RTL), JavaScript (ESM) |
 | **Entry Point** | `src/main.jsx` → `src/App.jsx` |
 | **Dev Server** | `npm run dev` (Vite, port 5173, proxies `/api` & `/uploads` to `http://localhost:8080`) |
 | **Build** | `npm run build` → `dist/` |
-| **State Management** | React hooks (`useState`, `useRef`, `useEffect`, `useMemo`) + `localStorage` / `sessionStorage` as offline cache; **PostgreSQL via REST API is the source of truth** |
-| **Authentication** | JWT in `sessionStorage` (`smart-attendance:api-token`), role-based nav (admin / teacher / student) |
+| **State Management** | React hooks (`useState`, `useRef`, `useEffect`, `useMemo`, `useCallback`) + `localStorage` / `sessionStorage` as offline cache; **PostgreSQL via REST API is the source of truth** |
+| **Authentication** | JWT in `sessionStorage` (`smart-attendance:api-token`), role-based nav (admin / teacher / student), faculty/platform admin levels, optional TOTP MFA for admins |
+| **Routing** | Hash-based: `#/` landing, `#/login`, `#/app/<page>`, `#/portal`, `#/platform` |
 
 ---
 
@@ -24,25 +27,44 @@
 ```
 src/
 ├── main.jsx                    # App bootstrap, theme, error boundary
-├── App.jsx                     # Root component: auth, global state, routing, API integration
-├── styles.css                  # Complete design system (2900+ lines, RTL, dark mode, responsive)
+├── App.jsx                     # Root: auth/MFA/session, global state, hash routing, platform panel
+├── styles.css                  # Complete design system (RTL, dark mode, responsive)
+├── styles-home.css             # Landing-page styles
 ├── api/
-│   ├── client.js               # Fetch wrapper, JWT, domain helpers (CRUD + bootstrap)
+│   ├── client.js               # Fetch wrapper, JWT, domain helpers (CRUD + bootstrap + MFA/platform)
 │   └── adapter.js              # Server → frontend data mapping (bootstrap → UI shapes)
 ├── components/
 │   ├── shared.jsx              # Reusable UI primitives (Icon, Badge, PanelTitle, StatCard, EmptyState, AppErrorBoundary)
-│   ├── pages.jsx               # All page-level components (Dashboard, Students, Courses, ManualAttendance, FaceAttendance, etc.)
-│   └── Sessions.jsx            # Persian-calendar session scheduling UI
+│   ├── pages.jsx               # Admin/teacher page components (Dashboard, Students, Courses, attendance, reports, …)
+│   ├── phase2.jsx              # Leave/objections, notifications, live sessions, registration, tickets
+│   ├── Sessions.jsx            # Persian-calendar session scheduling UI
+│   ├── Staff.jsx               # Teacher/manager management
+│   ├── Exams.jsx · StudentExams.jsx  # Exam authoring/scheduling and student exam sheet (anti-cheat)
+│   ├── FaceEvents.jsx          # Face recognition event review
+│   ├── Platform.jsx            # System-operator panel (#/platform)
+│   ├── MfaSettings.jsx         # TOTP enrollment/recovery codes
+│   ├── JalaliDateInput.jsx     # Persian date picker (portal popover)
+│   ├── Landing.jsx · LandingContent.jsx · LandingAnalytics.jsx  # Public landing page
+│   └── TodaySessionPicker.jsx
+├── calendar/jalali.js          # Jalali calendar helpers
 ├── face/
-│   └── liveness.js             # Eye-aspect-ratio helper for blink liveness detection
+│   ├── liveness.js             # Eye-aspect-ratio blink liveness
+│   ├── tracking.js · matching.js · enroll.js  # Face pipeline helpers
+│   ├── descriptorCache.js      # Cached server descriptors
+│   └── faceWorker.js · workerClient.js        # Off-main-thread face work
 ├── voice/
-│   ├── VoiceAttendance.jsx     # Voice enrollment + recognition (fixed phrase, FFT features, IndexedDB cache)
+│   ├── VoiceAttendance.jsx     # Voice enrollment + recognition (fixed phrase, FFT features)
 │   └── audioStore.js           # IndexedDB wrapper for audio clips / profiles
+├── reports/exportAttendanceExcel.js  # Styled .xlsx export
+├── sessions/attendanceWindow.js      # Session open/close timing rules
 ├── help/
-│   ├── HelpChat.jsx            # In-app assistant chat panel (typing, suggestions, reset/close)
-│   └── helpAssistant.js        # Local knowledge base + keyword scoring engine (offline answers)
-└── public/
-    └── models/                 # face-api model files (tinyFaceDetector, faceLandmark68TinyNet, faceRecognitionNet)
+│   ├── HelpChat.jsx            # In-app assistant chat panel
+│   └── helpAssistant.js        # Local knowledge base + keyword scoring (offline answers)
+└── audio/sfx.js                # UI sound effects
+public/
+├── models/                     # face-api model files
+├── _headers                    # static-host security/cache headers
+└── sw.js · offline.html        # service worker + offline page
 ```
 
 ---
@@ -53,8 +75,10 @@ src/
 - **Single source of truth**: `loadFromServer({silent})` fetches `/api/bootstrap` → `adaptBootstrap()` → updates all React state.
 - **Mutations** (add student, create course, mark attendance, upload photo, save voice, finalize session, settings) → call API helper → `loadFromServer({silent:true})` to refresh.
 - **Offline fallback**: `localStorage` keys (`smart-attendance:students`, `:courses`, `:attendance`, `:sessions`, `:settings`, `:theme`) — used only before first successful bootstrap.
-- **Role-based navigation**: `ROLE_PERMISSIONS` maps roles to allowed page IDs.
-- **Login screen**: Role selector (admin/teacher/student) pre-fills demo credentials; on success stores profile in `sessionStorage`.
+- **Role-based navigation**: `ROLE_PERMISSIONS` maps roles to allowed page IDs; faculty admin levels further restrict writes.
+- **Login screen**: faculty selection + role + credentials; optional TOTP challenge after the password step; forced password change on first login. On success the panel URL is pushed so browser Back returns to `#/login` and ends the local session cleanly.
+- **Platform panel**: `#/platform` uses a separate token and its own login/impersonation flow; leaving an impersonated faculty restores the platform token.
+- **Offline/PWA**: service worker + `offline.html`; local caches are cleared on sign-out so a shared device does not leak the previous user's data.
 
 ### 3.2 API Layer (`src/api/`)
 | File | Responsibility |
@@ -143,17 +167,21 @@ src/
 | `reports` | `Reports` | Filters (course, date range, status), summary cards, audit log table, CSV export |
 | `profile` | `Profile` | Name, avatar upload, role display |
 | `settings` | `Settings` | System name, late threshold, notifications toggle, face-recognition toggle — persisted to DB via `saveSettingsPayload` |
-| `student-portal` | `StudentPortal` | Student self-service with three tabs: overview (attendance history, courses, stats), profile (avatar + face-reference photo upload, student info), and help (offline assistant chat, FAQ, contact). Includes theme toggle and floating help button. |
+| `student-portal` | `StudentPortal` | Student self-service with tabs: overview, calendar, leave/objections, exams, tickets, profile (avatar + face references), voice sample, help |
+| `exams` | `Exams` | Teacher/admin exam builder, scheduling, results and analysis |
+| `staff` | `Staff` | Teachers and faculty managers (levels, reset password, activate/deactivate) |
+| `face-events` | `FaceEvents` | Review face-recognition events and outcomes |
+| `platform` | `Platform` | System-operator panel: faculties, faculty admins, platform admins, audit (route `#/platform`) |
 
 ---
 
 ## 5. Face Recognition Pipeline (`FaceAttendance`)
 
 1. **Model Load** (`useEffect []`): dynamic `import("@vladmandic/face-api")`, load 3 models from `/models/` (tinyFaceDetector, faceLandmark68TinyNet, faceRecognitionNet) → `modelStatus="ready"`.
-2. **Descriptor Build** (`useEffect [modelStatus, students]`): each student has **exactly one profile photo** (`student.faceImage`; backend `POST /students/:id/photos` deletes previous refs), `fetchImage`, `detectSingleFace().withFaceLandmarks().withFaceDescriptor()` → array of `{studentId, descriptor}`.
-3. **Live Scan** (`useEffect [cameraState, modelStatus]` @ `FACE_SCAN_INTERVAL_MS=160` (تشخیص چهره با پلک) / `CLASSROOM_SCAN_INTERVAL_MS=200` (دوربین کلاس: بدون پلک، ثبت روی یک فریم معتبر، چند چهره هم‌زمان)):
+2. **Descriptor Build** (`useEffect [modelStatus, students]`): each student can have up to **5 reference photos** (`student.faceImages`). The server returns stored 128-d descriptors when available (`biometric_references.features`); only legacy references without a descriptor are processed in the browser and cached. All usable descriptors are grouped per student for centroid matching.
+3. **Live Scan** (`useEffect [cameraState, modelStatus]` @ `FACE_SCAN_INTERVAL_MS=70` (face with blink liveness) / `CLASSROOM_SCAN_INTERVAL_MS=120` (classroom camera: no blink, one valid frame per face, multiple faces)):
    - `detectAllFaces(video).withFaceLandmarks().withFaceDescriptors()`
-   - For each face: Euclidean distance to all registered descriptors → best match if `< 0.54` AND margin to 2nd best `> 0.035`.
+   - Centroid-based matching against per-student reference descriptors; a match must satisfy the distance and margin thresholds.
    - **Liveness** (non-classroom): shared state machine in `src/face/liveness.js` — `createLivenessState()` → `updateLiveness(state, averageEyeRatio(landmarks))` → calibrating(8 samples) → ready → closing/closed → opening → `verified`. Hints are surfaced via `livenessPhaseLabel()` into `recognitionMessage`. Lost-face cleanup uses `tickLivenessLost(state, keepVerified)`.
    - Previous status (`غایب`/`غیبت موجه`/…) does **not** block registration: after liveness verification, 2 consecutive frames → `onMarkAttendance(studentId, "حاضر", {method:"face"})`.
    - Streak counter: 2 consecutive frames → auto-mark present.
@@ -161,12 +189,12 @@ src/
 
 **Attendance defaults**: every session member starts as **`غایب` (absent)** — `openSession` converts `ثبت‌نشده` rows locally and `seedSessionAbsents()` pushes `status:"absent", method:"system"` to `PUT /api/attendance` (chunked, 8 parallel, once per session via `absentsSeededRef`; also triggered on entering the `face`/`class-camera` page). Only face detection (after blink) or a manual button changes it.
 
-**Profile photo**: the face-reference photo is the student's profile picture everywhere (Students table, Manual Attendance, Dashboard/Reports tables, classroom roster, face roster, student portal) via `StudentAvatar` in `shared.jsx`.
+**Profile photo**: the newest face-reference photo is the student's profile picture everywhere (Students table, Manual Attendance, Dashboard/Reports tables, classroom roster, face roster, student portal) via `StudentAvatar` in `shared.jsx`; older references remain available for matching.
 
-**Key Tunables** (in `pages.jsx`):
-- `scoreThreshold: 0.5` (detection)
-- `distance < 0.54` (match)
-- `margin > 0.035` (uniqueness)
+**Key Tunables**:
+- `scoreThreshold: 0.5` (live detection) and `0.45` (enrollment/legacy descriptors)
+- match distance and margin come from settings (`faceDistance` default `0.54`, `faceMargin` default `0.035`), configurable on the Settings page
+- scan intervals live in `src/face/liveness.js` (`FACE_SCAN_INTERVAL_MS=70`, `CLASSROOM_SCAN_INTERVAL_MS=120`)
 - EAR thresholds live in `src/face/liveness.js` (`MIN/MAX_BASELINE`, `CLOSE_RATIO`, `REOPEN_RATIO`)
 
 ---
@@ -211,8 +239,11 @@ src/
 
 | Method | Endpoint | Payload | Response |
 |--------|----------|---------|----------|
-| POST | `/api/auth/login` | `{email, password}` | `{token, user:{id,name,role,studentId,avatarUrl}}` |
-| GET | `/api/bootstrap` | — | `{students[], courses[], sessions[], attendance[], settings, faceImages[], voiceSamples[]}` |
+| POST | `/api/auth/login` | `{identifier, password, facultyId?}` | `{token, user}` or `{mfaRequired:true, challenge}` |
+| POST | `/api/auth/mfa/verify` | `{challenge, code}` | `{token, user}` |
+| GET | `/api/auth/mfa` · POST `/api/auth/mfa/setup` · `/enable` · `/disable` · `/recovery-codes` | MFA self-service (admins) | Status / QR / enabled state |
+| POST | `/api/auth/logout-all` | — | 204 (bumps `token_version`) |
+| GET | `/api/bootstrap` | — | `{students[], courses[], sessions[], attendance[], settings, faceImages[], voiceSamples[], …}` |
 | POST | `/api/students` | `{studentNumber, fullName, major, term, phone, status}` | `{id, studentNumber, fullName, ...}` |
 | PATCH | `/api/students/:id` | Partial student | Updated student |
 | POST | `/api/students/:id/photos` | `FormData(photo)` | `{id, studentId, objectKey, mimeType, createdAt}` |
@@ -225,6 +256,10 @@ src/
 | PUT | `/api/attendance` | `{sessionId, studentId, status, method, reason?}` | Attendance record |
 | PUT | `/api/settings` | `{systemName, lateAfterMinutes, notificationsEnabled, faceRecognitionEnabled}` | Settings |
 | POST | `/api/students/:id/voice-samples` | `{features:number[24], featureVersion}` | Voice sample record |
+| GET/POST | `/api/exams` · PATCH `/api/exams/:id` | Exam definition / schedule | Exam record |
+| POST | `/api/exams/:id/start` · PATCH `/api/exams/attempts/:id/answers` · POST `/api/exams/attempts/:id/submit` | Attempt flow | Attempt / result |
+| GET/POST | `/api/platform/faculties` · POST `/api/platform/faculties/:id/enter` | Platform admin (separate token) | Faculty list / impersonation token |
+| GET | `/api/platform/audit` · `/api/platform/admins` | Platform admin | Audit feed / admin list |
 
 ---
 
@@ -232,31 +267,37 @@ src/
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `src/App.jsx` | ~1650 | Root: auth, global state, API integration, navigation, mutations |
-| `src/components/pages.jsx` | ~2100 | All page components except Sessions & Voice |
+| `src/App.jsx` | ~5090 | Root: auth/MFA/session, global state, hash routing, platform panel, mutations |
+| `src/components/pages.jsx` | ~8260 | All faculty page components (dashboard, students, courses, attendance, face, reports, settings, …) |
+| `src/components/phase2.jsx` | ~950 | Leave/objections, notifications, live sessions, registration, tickets |
+| `src/components/Platform.jsx` | ~2655 | System-operator panel |
+| `src/components/Exams.jsx` · `StudentExams.jsx` | ~1440 · ~870 | Exam authoring/scheduling and student exam sheet |
+| `src/components/Staff.jsx` | ~530 | Teachers + faculty manager access levels |
 | `src/components/Sessions.jsx` | ~140 | Persian calendar + session scheduling |
-| `src/components/shared.jsx` | ~57 | UI primitives |
-| `src/api/client.js` | ~94 | Fetch wrapper + domain helpers |
-| `src/api/adapter.js` | ~193 | Bootstrap → frontend shape mapper |
-| `src/face/liveness.js` | ~22 | EAR calculation |
-| `src/voice/VoiceAttendance.jsx` | ~334 | Voice enroll/recognize UI |
-| `src/voice/audioStore.js` | ~81 | IndexedDB audio cache |
-| `src/help/HelpChat.jsx` | ~200 | Help assistant chat UI (sidebar entry → panel) |
-| `src/help/helpAssistant.js` | ~600 | Offline knowledge base + keyword matching engine |
-| `src/styles.css` | ~2900 | Complete design system |
+| `src/components/shared.jsx` | ~420 | UI primitives |
+| `src/api/client.js` | ~690 | Fetch wrapper + domain helpers + MFA/platform endpoints |
+| `src/api/adapter.js` | ~220 | Bootstrap → frontend shape mapper |
+| `src/face/liveness.js` | ~224 | EAR liveness + scan interval constants |
+| `src/voice/VoiceAttendance.jsx` | ~343 | Voice enroll/recognize UI |
+| `src/voice/audioStore.js` | ~82 | IndexedDB audio cache |
+| `src/help/HelpChat.jsx` | ~216 | Help assistant chat UI |
+| `src/help/helpAssistant.js` | ~640 | Offline knowledge base + keyword matching engine |
+| `src/styles.css` | ~2116 | Complete design system |
 | `public/models/*` | 6 files | face-api model weights |
 
 ---
 
 ## 11. Known Issues / TODOs (for next agent)
 
-1. **Face model load** sometimes stalls on slow machines — add progress UI.
-2. **Voice FFT** uses custom implementation; consider `meyda` or `web-audio-beat-detection` for robustness.
-3. **Student photos**: current backend deletes old file on replace — good, but frontend still allows multiple via `faceImages` array; align to single-photo policy.
+1. **Face model load** can still feel slow on low-end machines; the worker pipeline helps, but a visible progress indicator would improve UX.
+2. **Voice FFT** uses a custom implementation; consider `meyda` or `web-audio-beat-detection` for robustness.
+3. **Face references:** the backend now supports up to 5 references and stores descriptors, but old references still need the browser fallback path; keep testing legacy data.
 4. **Session timezone**: `session_date` returned as `YYYY-MM-DD` string (fixed in adapter), but `startTime`/`endTime` are strings — ensure consistent parsing.
-5. **Offline sync**: `migrateBrowserSnapshot` endpoint not yet implemented on backend.
-6. **Accessibility**: Add ARIA live regions for toast/recognition messages; ensure keyboard navigation in custom dropdowns.
-7. **Bundle size**: `face-api.esm` chunk > 1.3 MB — consider lazy import only when FaceAttendance mounts.
+5. **Offline sync:** `POST /api/migrations/browser-snapshot` exists; verify its behavior against the current bootstrap shape whenever the adapter changes.
+6. **Accessibility**: add ARIA live regions for toast/recognition messages; ensure keyboard navigation in custom dropdowns.
+7. **Bundle size**: the face stack is large — keep heavy face modules lazily imported and avoid pulling them into non-face pages.
+8. **Platform E2E:** three pre-existing assertions fail (`operator` create student, `manager` add teachers/delete); they must be investigated rather than hidden.
+9. **Browser Back:** returning to `#/login` or `#/` now signs out by design; if a future flow needs to preserve the session on Back, change it deliberately in `leaveSession`.
 
 ---
 
@@ -276,4 +317,4 @@ npm run build        # production bundle in dist/
 
 ---
 
-*Generated from source as of 2026-11-04. All paths relative to `smart-attendance-frontend/`.*
+*Reviewed against source on 2026-11-30. All paths relative to `smart-attendance-frontend/`.*

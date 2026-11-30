@@ -2,6 +2,8 @@
 
 فاز ۳ — شفافیت و کنترل مدیریتی
 
+> وضعیت: **پیاده‌سازی‌شده و مطابق کد فعلی** · آخرین بازبینی: ۱۴۰۵/۰۹/۰۹
+
 این سند محدودهٔ دسترسی هر نقش را مشخص می‌کند. مبنای امنیت، **نقش + دانشکده (`req.user.org`)** است؛ برای اساتید مرز امنیتی `teacher_user_id` روی درس (نه متن `teacher_name`) است.
 
 ## ماتریس
@@ -21,6 +23,9 @@
 | تیکت‌ها | ✅ پاسخ/بستن | ❌ | ✅ ثبت و پیگیری |
 | تنظیمات دانشکده | ✅ | ❌ | ❌ |
 | پروفایل و تاریخچهٔ ورود | ✅ خودش | ✅ خودش | ✅ خودش |
+| ورود دو مرحله‌ای (TOTP) | ✅ فقط مدیران دانشکده/سامانه | ❌ | ❌ |
+| خروج از همهٔ دستگاه‌های دیگر | ✅ حساب خودش | ✅ حساب خودش | ✅ حساب خودش |
+| آزمون آنلاین | ✅ ساخت/زمان‌بندی/نمره | ✅ ساخت و مشاهدهٔ نتایج دروس خودش | ✅ شرکت در آزمون‌های مجاز |
 
 ## قواعد و تضمین‌ها
 
@@ -30,7 +35,9 @@
 4. **حسابرسی (audit_logs):** همهٔ اقدام‌های مهم مدیریتی (ایجاد/تغییر/نهایی‌سازی درس و جلسه، حضور، ایجاد/اتصال/بازنشانی رمز/فعال‌سازی/حذف عضویت استاد، تأیید/رد ثبت‌نام، ایمپورت بک‌آپ) با `actor_id` و `organization_id` ثبت می‌شوند. صفحهٔ «گزارش فعالیت مدیران» فقط برای مدیر و فقط داده‌های همان دانشکده را نشان می‌دهد؛ فیلتر بر اساس نوع موجودیت دارد.
 5. **اعلان عضویت:** هنگام افزودن استاد به دانشکده (ساخت استاد جدید یا اتصال استاد موجود) یک اعلان نوع `membership` برای خودِ استاد ساخته می‌شود. شکست در ساخت اعلان، هرگز جریان اصلی (ساخت/اتصال استاد) را خراب نمی‌کند.
 6. **بازیابی رمز:** رمز موقت یک‌بارمصرف؛ اجبار به تغییر در نخستین ورود (دیالوگ غیرقابل بستن)؛ عدم تکرار ۵ رمز اخیر؛ قفل ۵ دقیقه‌ای پس از ۵ تلاش ناموفق؛ تاریخچهٔ ورود در پروفایل.
-7. **تحویل رمز موقت:** اگر SMTP در `server/.env` پیکربندی نشده باشد، رمز موقت در لاگ سرور چاپ و در پاسخ API/مودال مدیر نمایش داده می‌شود (برای توسعهٔ محلی). در استقرار واقعی، `SMTP_HOST` و… را تنظیم کنید (نمونه در `server/.env.example`).
+7. **تحویل رمز موقت:** در توسعهٔ محلی بدون SMTP، محتوای ایمیل (شامل رمز موقت) در لاگ سرور چاپ و در پاسخ API/مودال مدیر نمایش داده می‌شود. **در `NODE_ENV=production` بدون SMTP هیچ رمز یا لینک بازیابی چاپ/برگردانده نمی‌شود (fail-closed)**؛ پیش از لانچ `SMTP_HOST` و… را تنظیم و ارسال را تست کنید.
+8. **ورود دو مرحله‌ای (MFA):** فقط برای حساب‌های `role='admin'` (مدیر دانشکده و مدیر سامانه) فعال است؛ دانشجو و استاد فعلاً فقط رمز عبور دارند. کلید TOTP رمزنگاری‌شده ذخیره می‌شود، کدهای بازیابی فقط هش می‌شوند و چالش ورود ۵ دقیقه اعتبار دارد. هنگام impersonation، مدیر سامانه نمی‌تواند MFA دانشکده را تغییر دهد.
+9. **مدیریت نشست:** توکن دسترسی عمر قابل تنظیم (`AUTH_TOKEN_TTL`) دارد. «خروج از همهٔ دستگاه‌های دیگر» با افزایش `token_version` همهٔ نشست‌های قبلی را باطل می‌کند. بازگشت با دکمهٔ Back مرورگر به صفحهٔ ورود/لندینگ، نشست محلی را پاک می‌کند و کاربر را وارد پنل نمی‌کند؛ رفرش روی مسیر پنل نشست را حفظ می‌کند.
 
 ## لایهٔ مدیر سامانه (Super Admin)
 
@@ -64,3 +71,5 @@
 ## English summary
 
 Three faculty roles exist: `admin`, `teacher` (scoped to courses they own via `teacher_user_id`) and `student`. All faculty queries are scoped to the caller's faculty (`req.user.org`). A separate **platform (super admin) layer** sits above faculties: platform tokens only reach `/api/platform/*`, and faculty data is touched only through a short-lived, reason-logged impersonation session. Platform levels are `owner`/`operator`/`auditor`; faculty admin levels are `owner`/`manager`/`operator`/`viewer` and are enforced by HTTP method (`viewer` is hard read-only). Faculties are archived, never hard-deleted, and the last active owner cannot be demoted.
+
+TOTP MFA is available to `role='admin'` accounts only (faculty and platform admins); students and teachers remain password-only for now. Access tokens honour `AUTH_TOKEN_TTL`, “sign out of all other devices” revokes earlier sessions via `token_version`, and returning to the login screen with the browser Back button clears the local session. In production, temporary passwords and reset links are delivered by email only; without SMTP they are never logged or returned (fail-closed).
