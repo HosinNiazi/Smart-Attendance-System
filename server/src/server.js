@@ -4,11 +4,22 @@ import express from "express";
 import helmet from "helmet";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
+import QRCode from "qrcode";
 import { createPgRateLimitStore } from "./rateLimitStore.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { pool, withTransaction, audit } from "./db.js";
+import {
+  buildOtpAuthUrl,
+  decryptSecret,
+  encryptSecret,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  normalizeRecoveryCode,
+  verifyTotp,
+} from "./mfa.js";
 import {
   examAnswersSchema,
   examInputSchema,
@@ -57,6 +68,15 @@ const app = express();
 const port = Number(process.env.PORT || 8080);
 const jwtSecret = process.env.JWT_SECRET;
 const isProduction = process.env.NODE_ENV === "production";
+// Display name of the account inside authenticator apps.
+const MFA_ISSUER = String(process.env.MFA_ISSUER || "Hozorban").trim() || "Hozorban";
+const MFA_CHALLENGE_TTL = "5m";
+// The TOTP secret has to be readable at login; encrypt it with a key that only
+// this deployment (which has JWT_SECRET) can derive.
+const mfaSecretKey = crypto
+  .createHash("sha256")
+  .update(`hozorban-mfa:${jwtSecret}`)
+  .digest();
 const appBaseUrl = (process.env.APP_BASE_URL || "http://localhost:5173").replace(
   /\/+$/,
   "",
@@ -447,6 +467,80 @@ function tokenForPlatform(user) {
     { expiresIn: AUTH_TOKEN_TTL, issuer: "hozorban-api", audience: "hozorban-web" },
   );
 }
+// A successful password check returns this short-lived challenge instead of an
+// access token. It is explicitly rejected by `authenticate`, so it cannot be
+// used as a session token before the second factor is supplied.
+function tokenForMfaChallenge(user, organizationId, { platform = false } = {}) {
+  return jwt.sign(
+    {
+      sub: user.id,
+      org: organizationId || user.organization_id,
+      mfa: true,
+      tv: Number(user.token_version || 0),
+      ...(platform ? { plat: user.platform_level } : {}),
+    },
+    jwtSecret,
+    {
+      expiresIn: MFA_CHALLENGE_TTL,
+      issuer: "hozorban-api",
+      audience: "hozorban-web",
+    },
+  );
+}
+function platformAuthPayload(user) {
+  return {
+    token: tokenForPlatform(user),
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.display_name,
+      platformLevel: user.platform_level,
+      mustChangePassword: user.must_change_password === true,
+      mfaEnabled: user.mfa_enabled === true,
+      organization: { id: user.organization_id, name: "پنل سامانه" },
+    },
+  };
+}
+function mfaSecretFor(user) {
+  return decryptSecret(user.mfa_secret, mfaSecretKey);
+}
+// Accepts either a 6-digit TOTP or a single-use recovery code. Recovery codes
+// are consumed atomically so the same code can never be replayed.
+async function verifyMfaForUser(user, rawCode, { allowRecovery = true } = {}) {
+  const code = String(rawCode || "").trim();
+  const secret = mfaSecretFor(user);
+  if (/^\d{6}$/.test(code) && secret && verifyTotp(secret, code)) {
+    return { ok: true, method: "totp" };
+  }
+  if (!allowRecovery) return { ok: false };
+  const normalized = normalizeRecoveryCode(code);
+  if (normalized.length < 8 || normalized.length > 20) return { ok: false };
+  const { rows } = await pool.query(
+    `UPDATE mfa_recovery_codes
+        SET used_at = now()
+      WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+      RETURNING id`,
+    [user.id, hashRecoveryCode(code)],
+  );
+  return rows[0]
+    ? { ok: true, method: "recovery", recoveryCodeId: rows[0].id }
+    : { ok: false };
+}
+async function registerMfaFailure(userId) {
+  await pool.query(
+    `UPDATE users
+        SET failed_login_attempts = failed_login_attempts + 1,
+            last_failed_login = now(),
+            account_locked_until =
+              CASE WHEN failed_login_attempts + 1 >= 5
+                   THEN now() + interval '5 minutes'
+                   ELSE account_locked_until END,
+            updated_at = now()
+      WHERE id = $1`,
+    [userId],
+  );
+}
+
 // Short lived, faculty-scoped token.  The platform token stays in the browser
 // and is never accepted by /api/platform/*, so "entering" a faculty cannot be
 // used to escalate back into the control plane.
@@ -502,6 +596,12 @@ async function authenticate(req, res, next) {
   } catch {
     return res.status(401).json({ message: "نشست معتبر نیست." });
   }
+  // Challenge tokens are only valid at /api/auth/mfa/verify; they must never be
+  // usable as an access token before the second factor is supplied.
+  if (req.user.mfa === true)
+    return res.status(401).json({
+      message: "برای ادامه، کد تأیید دومرحله‌ای را وارد کنید.",
+    });
 
   try {
     const { rows: orgRows } = await pool.query(
@@ -783,6 +883,7 @@ function publicUser(row) {
     studentId: row.student_id,
     avatarUrl: signedUploadUrl(row.avatar_url),
     mustChangePassword: row.must_change_password === true,
+    mfaEnabled: row.mfa_enabled === true,
   };
 }
 
@@ -1294,23 +1395,23 @@ app.post(
         WHERE id = $1`,
       [user.id],
     );
+    if (user.mfa_enabled) {
+      // Do not reveal the session yet. The challenge can only be exchanged for a
+      // token by supplying the second factor at /api/auth/mfa/verify.
+      return res.json({
+        mfaRequired: true,
+        challenge: tokenForMfaChallenge(user, user.organization_id, {
+          platform: true,
+        }),
+      });
+    }
     await pool.query(
       `INSERT INTO login_history (user_id, organization_id, ip_address, user_agent, successful)
        VALUES ($1, $2, $3, $4, true)`,
       [user.id, user.organization_id, req.ip, req.get("user-agent") || null],
     );
 
-    res.json({
-      token: tokenForPlatform(user),
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.display_name,
-        platformLevel: user.platform_level,
-        mustChangePassword: user.must_change_password === true,
-        organization: { id: user.organization_id, name: "پنل سامانه" },
-      },
-    });
+    res.json(platformAuthPayload(user));
   }),
 );
 
@@ -1434,7 +1535,8 @@ app.post(
         });
     }
 
-    // Successful login: reset failed attempts and record login history
+    // Successful password: reset failed attempts. A completed login is only
+    // recorded once the second factor (when enabled) is verified as well.
     await pool.query(
       `UPDATE users SET failed_login_attempts = 0,
                          last_failed_login = NULL,
@@ -1442,11 +1544,6 @@ app.post(
                          password_last_changed = COALESCE(password_last_changed, now())
         WHERE id = $1`,
       [user.id],
-    );
-    await pool.query(
-      `INSERT INTO login_history (user_id, organization_id, ip_address, user_agent, successful)
-       VALUES ($1, $2, $3, $4, true)`,
-      [user.id, user.organization_id, req.ip, req.get("user-agent") || null],
     );
 
     const selectedOrg = facultyId || user.organization_id;
@@ -1463,7 +1560,144 @@ app.post(
             : "این حساب به دانشکدهٔ انتخاب‌شده تعلق ندارد.",
       });
 
+    if (user.mfa_enabled) {
+      // The password was correct, but the session is withheld until the TOTP or
+      // recovery code is verified; only the signed challenge leaves the server.
+      return res.json({
+        mfaRequired: true,
+        challenge: tokenForMfaChallenge(user, selectedOrg),
+      });
+    }
+
+    await pool.query(
+      `INSERT INTO login_history (user_id, organization_id, ip_address, user_agent, successful)
+       VALUES ($1, $2, $3, $4, true)`,
+      [user.id, user.organization_id, req.ip, req.get("user-agent") || null],
+    );
     res.json(await authPayload(user, selectedOrg));
+  }),
+);
+
+/* --------------------------- second-factor login -------------------------- */
+
+app.post(
+  "/api/auth/mfa/verify",
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    store: createPgRateLimitStore("mfa-verify", 15 * 60_000),
+  }),
+  validate(
+    z.object({
+      challenge: z.string().min(20).max(4096),
+      code: z.string().trim().min(6).max(32),
+    }),
+  ),
+  asyncRoute(async (req, res) => {
+    let claims;
+    try {
+      claims = jwt.verify(req.body.challenge, jwtSecret, {
+        issuer: "hozorban-api",
+        audience: "hozorban-web",
+      });
+    } catch {
+      return res.status(401).json({
+        message:
+          "زمان تأیید دومرحله‌ای به پایان رسیده است؛ لطفاً دوباره وارد شوید.",
+      });
+    }
+    if (claims?.mfa !== true)
+      return res
+        .status(401)
+        .json({ message: "درخواست تأیید دومرحله‌ای معتبر نیست." });
+
+    const { rows } = await pool.query(
+      `SELECT u.*, o.kind AS organization_kind
+         FROM users u
+         JOIN organizations o ON o.id = u.organization_id
+        WHERE u.id = $1 AND u.is_active = true AND o.is_active = true
+        LIMIT 1`,
+      [claims.sub],
+    );
+    const user = rows[0];
+    if (!user || Number(claims.tv || 0) !== Number(user.token_version || 0))
+      return res
+        .status(401)
+        .json({ message: "نشست معتبر نیست؛ دوباره وارد شوید." });
+    if (claims.plat && claims.plat !== user.platform_level)
+      return res
+        .status(401)
+        .json({ message: "دسترسی مدیر سامانه معتبر نیست." });
+    if (!user.mfa_enabled)
+      return res
+        .status(400)
+        .json({ message: "ورود دومرحله‌ای برای این حساب فعال نیست." });
+
+    const lockedUntil = user.account_locked_until
+      ? new Date(user.account_locked_until)
+      : null;
+    if (lockedUntil && lockedUntil > new Date()) {
+      const remainingSec = Math.ceil((lockedUntil - new Date()) / 1000);
+      return res.status(423).json({
+        message:
+          remainingSec > 60
+            ? `حساب شما موقتاً قفل است. لطفاً بعد از ${Math.ceil(remainingSec / 60)} دقیقه دوباره تلاش کنید.`
+            : `حساب شما موقتاً قفل است. لطفاً بعد از ${remainingSec} ثانیه دوباره تلاش کنید.`,
+      });
+    }
+    if (lockedUntil && lockedUntil <= new Date()) {
+      // The previous lock window expired; start counting from zero again.
+      user.failed_login_attempts = 0;
+      user.account_locked_until = null;
+      await pool.query(
+        `UPDATE users SET failed_login_attempts = 0, account_locked_until = NULL
+          WHERE id = $1 AND account_locked_until IS NOT NULL AND account_locked_until <= now()`,
+        [user.id],
+      );
+    }
+
+    const result = await verifyMfaForUser(user, req.body.code);
+    if (!result.ok) {
+      await registerMfaFailure(user.id);
+      await audit(pool, user.organization_id, user.id, "mfa.failed", "user", user.id, {
+        ip: req.ip || null,
+      });
+      return res
+        .status(401)
+        .json({ message: "کد تأیید نادرست یا منقضی شده است." });
+    }
+
+    await pool.query(
+      `UPDATE users
+          SET failed_login_attempts = 0,
+              last_failed_login = NULL,
+              account_locked_until = NULL,
+              updated_at = now()
+        WHERE id = $1`,
+      [user.id],
+    );
+    await pool.query(
+      `INSERT INTO login_history (user_id, organization_id, ip_address, user_agent, successful)
+       VALUES ($1, $2, $3, $4, true)`,
+      [user.id, user.organization_id, req.ip, req.get("user-agent") || null],
+    );
+    await audit(pool, user.organization_id, user.id, "mfa.verified", "user", user.id, {
+      method: result.method,
+    });
+
+    if (claims.plat) return res.json(platformAuthPayload(user));
+
+    const organizationId = (await canAccessFaculty(user, claims.org))
+      ? claims.org
+      : user.organization_id;
+    if (!(await canAccessFaculty(user, organizationId)))
+      return res
+        .status(403)
+        .json({ message: "دسترسی به دانشکدهٔ انتخاب‌شده معتبر نیست." });
+    res.json(await authPayload(user, organizationId));
   }),
 );
 
@@ -3205,6 +3439,256 @@ app.post(
       message:
         "نشست‌های دیگر بسته شدند. اگر دستگاه دیگری وارد شده بود، باید دوباره وارد شود.",
     });
+  }),
+);
+
+/* ------------------------- two-factor self-service ----------------------- */
+// MFA is offered to administrators (faculty owners/admins and platform
+// accounts). Students and teachers keep password-only login for now.
+function canManageMfa(req) {
+  return !req.user.imp && req.user.role === "admin";
+}
+
+async function loadMfaUser(req, res) {
+  const { rows } = await pool.query("SELECT * FROM users WHERE id = $1", [
+    req.user.sub,
+  ]);
+  if (!rows[0]) {
+    res.status(401).json({ message: "حساب کاربری فعال نیست." });
+    return null;
+  }
+  return rows[0];
+}
+
+app.get(
+  "/api/auth/mfa",
+  asyncRoute(async (req, res) => {
+    if (!canManageMfa(req))
+      return res
+        .status(403)
+        .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
+    const { rows } = await pool.query(
+      `SELECT u.mfa_enabled,
+              u.mfa_enrolled_at,
+              (u.mfa_secret IS NOT NULL) AS setup_pending,
+              (SELECT count(*)::int FROM mfa_recovery_codes c
+                WHERE c.user_id = u.id AND c.used_at IS NULL) AS remaining
+         FROM users u
+        WHERE u.id = $1`,
+      [req.user.sub],
+    );
+    if (!rows[0])
+      return res.status(401).json({ message: "حساب کاربری فعال نیست." });
+    res.json({
+      enabled: rows[0].mfa_enabled === true,
+      enrolledAt: rows[0].mfa_enrolled_at,
+      setupPending: rows[0].setup_pending === true && !rows[0].mfa_enabled,
+      recoveryCodesRemaining: rows[0].remaining,
+    });
+  }),
+);
+
+app.post(
+  "/api/auth/mfa/setup",
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: createPgRateLimitStore("mfa-setup", 15 * 60_000),
+  }),
+  asyncRoute(async (req, res) => {
+    if (!canManageMfa(req))
+      return res
+        .status(403)
+        .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
+    const user = await loadMfaUser(req, res);
+    if (!user) return undefined;
+    if (user.mfa_enabled)
+      return res.status(409).json({
+        message:
+          "ورود دومرحله‌ای از قبل فعال است. برای ساخت کلید جدید ابتدا آن را غیرفعال کنید.",
+      });
+
+    const secret = generateTotpSecret();
+    await pool.query(
+      "UPDATE users SET mfa_secret = $1, mfa_enrolled_at = NULL, updated_at = now() WHERE id = $2",
+      [encryptSecret(secret, mfaSecretKey), user.id],
+    );
+    const otpauthUrl = buildOtpAuthUrl({
+      secret,
+      accountName: user.email,
+      issuer: MFA_ISSUER,
+    });
+    const qrDataUrl = await QRCode.toDataURL(otpauthUrl, {
+      margin: 1,
+      width: 240,
+      errorCorrectionLevel: "M",
+    });
+    await audit(pool, user.organization_id, user.id, "mfa.setup", "user", user.id, {});
+    res.json({ secret, otpauthUrl, qrDataUrl });
+  }),
+);
+
+app.post(
+  "/api/auth/mfa/enable",
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: createPgRateLimitStore("mfa-enable", 15 * 60_000),
+  }),
+  validate(z.object({ code: z.string().trim().min(6).max(32) })),
+  asyncRoute(async (req, res) => {
+    if (!canManageMfa(req))
+      return res
+        .status(403)
+        .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
+    const user = await loadMfaUser(req, res);
+    if (!user) return undefined;
+    if (user.mfa_enabled)
+      return res
+        .status(409)
+        .json({ message: "ورود دومرحله‌ای از قبل فعال است." });
+    const secret = mfaSecretFor(user);
+    if (!secret)
+      return res.status(400).json({
+        message: "ابتدا فعال‌سازی را شروع کنید تا کلید و بارکد ساخته شود.",
+      });
+    if (!verifyTotp(secret, req.body.code))
+      return res.status(400).json({
+        message:
+          "کد واردشده معتبر نیست. ساعت گوشی را بررسی کنید و کد تازه را وارد کنید.",
+      });
+
+    const recoveryCodes = generateRecoveryCodes();
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE users
+            SET mfa_enabled = true, mfa_enrolled_at = now(), updated_at = now()
+          WHERE id = $1`,
+        [user.id],
+      );
+      await client.query("DELETE FROM mfa_recovery_codes WHERE user_id = $1", [
+        user.id,
+      ]);
+      for (const code of recoveryCodes) {
+        await client.query(
+          `INSERT INTO mfa_recovery_codes (user_id, code_hash)
+           VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [user.id, hashRecoveryCode(code)],
+        );
+      }
+      await audit(client, user.organization_id, user.id, "mfa.enabled", "user", user.id, {});
+    });
+    res.status(201).json({ enabled: true, recoveryCodes });
+  }),
+);
+
+app.post(
+  "/api/auth/mfa/disable",
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: createPgRateLimitStore("mfa-disable", 15 * 60_000),
+  }),
+  validate(
+    z.object({
+      password: z.string().min(1).max(128),
+      code: z.string().trim().min(6).max(32),
+    }),
+  ),
+  asyncRoute(async (req, res) => {
+    if (!canManageMfa(req))
+      return res
+        .status(403)
+        .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
+    const user = await loadMfaUser(req, res);
+    if (!user) return undefined;
+    if (!user.mfa_enabled)
+      return res
+        .status(400)
+        .json({ message: "ورود دومرحله‌ای برای این حساب فعال نیست." });
+    if (!(await bcrypt.compare(req.body.password, user.password_hash)))
+      return res.status(401).json({ message: "رمز عبور نادرست است." });
+    const result = await verifyMfaForUser(user, req.body.code);
+    if (!result.ok)
+      return res.status(401).json({
+        message: "کد تأیید نادرست است. کد تازهٔ برنامه یا یک کد بازیابی را وارد کنید.",
+      });
+
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE users
+            SET mfa_enabled = false, mfa_secret = NULL, mfa_enrolled_at = NULL,
+                updated_at = now()
+          WHERE id = $1`,
+        [user.id],
+      );
+      await client.query("DELETE FROM mfa_recovery_codes WHERE user_id = $1", [
+        user.id,
+      ]);
+      await audit(client, user.organization_id, user.id, "mfa.disabled", "user", user.id, {});
+    });
+    res.json({ enabled: false });
+  }),
+);
+
+app.post(
+  "/api/auth/mfa/recovery-codes",
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: createPgRateLimitStore("mfa-recovery", 15 * 60_000),
+  }),
+  validate(z.object({ code: z.string().trim().min(6).max(32) })),
+  asyncRoute(async (req, res) => {
+    if (!canManageMfa(req))
+      return res
+        .status(403)
+        .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
+    const user = await loadMfaUser(req, res);
+    if (!user) return undefined;
+    if (!user.mfa_enabled)
+      return res
+        .status(400)
+        .json({ message: "ورود دومرحله‌ای برای این حساب فعال نیست." });
+    const result = await verifyMfaForUser(user, req.body.code, {
+      allowRecovery: false,
+    });
+    if (!result.ok)
+      return res.status(401).json({
+        message: "کد برنامهٔ احراز هویت نادرست است.",
+      });
+
+    const recoveryCodes = generateRecoveryCodes();
+    await withTransaction(async (client) => {
+      await client.query("DELETE FROM mfa_recovery_codes WHERE user_id = $1", [
+        user.id,
+      ]);
+      for (const code of recoveryCodes) {
+        await client.query(
+          `INSERT INTO mfa_recovery_codes (user_id, code_hash)
+           VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [user.id, hashRecoveryCode(code)],
+        );
+      }
+      await audit(
+        client,
+        user.organization_id,
+        user.id,
+        "mfa.recovery_codes",
+        "user",
+        user.id,
+        {},
+      );
+    });
+    res.json({ recoveryCodes });
   }),
 );
 

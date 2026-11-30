@@ -7,7 +7,7 @@
     "start": "node src/server.js",
     "migrate": "node src/migrate.js",
     "seed": "node src/seed.js",
-    "test": "node --test tests/examGrading.test.mjs tests/platformAccess.test.mjs tests/permissions.test.mjs tests/faceVerification.test.mjs tests/faceTracking.test.mjs tests/faceMatching.test.mjs",
+    "test": "node --test tests/examGrading.test.mjs tests/platformAccess.test.mjs tests/permissions.test.mjs tests/faceVerification.test.mjs tests/faceTracking.test.mjs tests/faceMatching.test.mjs tests/mfa.test.mjs",
     "test:platform": "node tests/platform.e2e.mjs"
   },
   "dependencies": {
@@ -22,6 +22,7 @@
     "multer": "^2.5.0",
     "nodemailer": "^10.5.0",
     "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
     "zod": "^3.24.1"
   }
 }

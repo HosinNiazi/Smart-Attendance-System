@@ -48,6 +48,7 @@ import {
   resetTeacherPassword,
   fetchLoginHistory,
   logoutAllSessions,
+  verifyMfaLogin,
   fetchAdminActivity,
   approveRegistration,
   rejectRegistration,
@@ -854,6 +855,10 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [loginPending, setLoginPending] = useState(false);
   const [logoutAllPending, setLogoutAllPending] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaError, setMfaError] = useState("");
+  const [mfaPending, setMfaPending] = useState(false);
   const [forcedPasswordChange, setForcedPasswordChange] = useState(null);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotIdentifier, setForgotIdentifier] = useState("");
@@ -1837,6 +1842,32 @@ export default function App() {
       notify("ذخیره پروفایل انجام نشد؛ تصویر کوچک‌تری انتخاب کنید.");
     }
   }
+  async function submitMfaLogin(event) {
+    event.preventDefault();
+    if (!mfaChallenge) return;
+    setMfaError("");
+    setMfaPending(true);
+    try {
+      const result = await verifyMfaLogin(mfaChallenge.challenge, mfaCode.trim());
+      const identifier = mfaChallenge.identifier;
+      setMfaChallenge(null);
+      setMfaCode("");
+      if (result.user?.mustChangePassword) {
+        setAuthUser(result.user);
+        setForcedPasswordChange({
+          user: result.user,
+          currentPassword: loginPassword,
+        });
+        return;
+      }
+      await finishLogin(result, identifier);
+    } catch (error) {
+      setMfaError(error.message || "کد تأیید نادرست یا منقضی شده است.");
+    } finally {
+      setMfaPending(false);
+    }
+  }
+
   async function handleLogoutAllSessions() {
     if (logoutAllPending) return;
     setLogoutAllPending(true);
@@ -3559,6 +3590,18 @@ export default function App() {
                   loginPassword,
                   facultyId,
                 );
+                if (result.mfaRequired) {
+                  // The password was correct; ask for the second factor before
+                  // any session token is stored.
+                  setMfaChallenge({
+                    challenge: result.challenge,
+                    identifier: loginName.trim(),
+                    facultyId,
+                  });
+                  setMfaCode("");
+                  setMfaError("");
+                  return;
+                }
                 // Admin-created teachers sign in with a one-time password and
                 // must choose a personal password before entering the panel.
                 if (result.user?.mustChangePassword) {
@@ -3719,6 +3762,100 @@ export default function App() {
             </div>
           </form>
         </div>
+        {mfaChallenge && (
+          <div
+            className="modal-backdrop-custom"
+            role="presentation"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !mfaPending) {
+                setMfaChallenge(null);
+                setMfaCode("");
+                setMfaError("");
+              }
+            }}
+          >
+            <section
+              className="custom-modal"
+              role="dialog"
+              aria-modal="true"
+              style={{ maxWidth: 440 }}
+            >
+              <div className="modal-head">
+                <div>
+                  <div className="eyebrow">تأیید دومرحله‌ای</div>
+                  <h3>کد تأیید را وارد کنید</h3>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="بستن"
+                  disabled={mfaPending}
+                  onClick={() => {
+                    setMfaChallenge(null);
+                    setMfaCode("");
+                    setMfaError("");
+                  }}
+                >
+                  <Icon name="bi-x-lg" />
+                </button>
+              </div>
+              <form onSubmit={submitMfaLogin}>
+                <p className="page-note">
+                  رمز عبور شما درست بود. برای تکمیل ورود، کد ۶ رقمی برنامهٔ
+                  احراز هویت را وارد کنید. اگر به برنامه دسترسی ندارید، یکی از
+                  کدهای بازیابی خود را وارد کنید.
+                </p>
+                <label className="form-label" htmlFor="login-mfa-code">
+                  کد تأیید
+                </label>
+                <input
+                  id="login-mfa-code"
+                  className="form-control"
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  autoComplete="one-time-code"
+                  placeholder="123456 یا کد بازیابی"
+                  dir="ltr"
+                  autoFocus
+                  required
+                />
+                {mfaError && (
+                  <p className="login-error" role="alert">
+                    {mfaError}
+                  </p>
+                )}
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    justifyContent: "flex-end",
+                    marginTop: 16,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-light-outline"
+                    disabled={mfaPending}
+                    onClick={() => {
+                      setMfaChallenge(null);
+                      setMfaCode("");
+                      setMfaError("");
+                    }}
+                  >
+                    بازگشت
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    type="submit"
+                    disabled={mfaPending}
+                  >
+                    {mfaPending ? "در حال تأیید…" : "تأیید و ورود"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
         {regModal && (
           <div
             className="modal-backdrop-custom"

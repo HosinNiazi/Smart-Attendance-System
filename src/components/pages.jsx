@@ -9,6 +9,8 @@ import {
 } from "./phase2.jsx";
 import { StudentExams } from "./StudentExams.jsx";
 import { HelpChat } from "../help/HelpChat.jsx";
+import MfaSettings from "./MfaSettings.jsx";
+import { facultyMfaEndpoints } from "../api/client.js";
 import {
   CLASSROOM_SCAN_INTERVAL_MS,
   FACE_MATCH_DISTANCE,
@@ -4063,6 +4065,8 @@ export function Profile({ name, role, photo, onSave, loginHistory = [], historyE
           </div>
         </aside>
       </div>
+
+      {role === "admin" && <MfaSettings endpoints={facultyMfaEndpoints} />}
 
       <div className="content-card data-card" style={{ marginTop: 16 }}>
         <div className="panel-title-inline" style={{ marginBottom: 12 }}>

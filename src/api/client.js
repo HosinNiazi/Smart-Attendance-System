@@ -37,10 +37,43 @@ export async function signIn(identifier, password, facultyId) {
       ...(facultyId ? { facultyId } : {}),
     }),
   });
-  sessionStorage.setItem(tokenKey, result.token);
-  setApiUser(result.user);
+  // With MFA enabled the API returns only a challenge; no session yet.
+  if (result?.token) {
+    sessionStorage.setItem(tokenKey, result.token);
+    setApiUser(result.user);
+  }
   return result;
 }
+
+export async function verifyMfaLogin(challenge, code) {
+  const result = await api('/auth/mfa/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challenge, code }),
+  });
+  if (result?.token) {
+    sessionStorage.setItem(tokenKey, result.token);
+    setApiUser(result.user);
+  }
+  return result;
+}
+
+// Adapter consumed by the shared MFA settings card in the profile page.
+export const facultyMfaEndpoints = {
+  status: () => api('/auth/mfa'),
+  setup: () => api('/auth/mfa/setup', { method: 'POST' }),
+  enable: (code) =>
+    api('/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+  disable: (password, code) =>
+    api('/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
+  regenerate: (code) =>
+    api('/auth/mfa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+};
 
 export function fetchFaculties() {
   return api('/faculties');
@@ -518,9 +551,36 @@ export async function platformSignIn(identifier, password) {
     method: 'POST',
     body: JSON.stringify({ identifier, password }),
   });
-  setPlatformSession(result.token, result.user);
+  if (result?.token) setPlatformSession(result.token, result.user);
   return result;
 }
+export async function platformVerifyMfa(challenge, code) {
+  const result = await platformApi('/auth/mfa/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challenge, code }),
+  });
+  if (result?.token) setPlatformSession(result.token, result.user);
+  return result;
+}
+export const platformMfaEndpoints = {
+  status: () => platformApi('/auth/mfa'),
+  setup: () => platformApi('/auth/mfa/setup', { method: 'POST' }),
+  enable: (code) =>
+    platformApi('/auth/mfa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disable: (password, code) =>
+    platformApi('/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
+  regenerate: (code) =>
+    platformApi('/auth/mfa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+};
 export function platformChangePassword(currentPassword, newPassword) {
   return platformApi('/auth/change-password', {
     method: 'POST',

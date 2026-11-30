@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { EmptyState, Icon, Select, SkeletonTable, StatCard, TablePager } from "./shared.jsx";
+import MfaSettings from "./MfaSettings.jsx";
 import {
   archivePlatformFaculty,
   clearPlatformSession,
@@ -17,6 +18,8 @@ import {
   getPlatformUser,
   platformChangePassword,
   platformSignIn,
+  platformVerifyMfa,
+  platformMfaEndpoints,
   resetFacultyAdminPassword,
   resetPlatformAdminPassword,
   revokeImpersonation,
@@ -419,6 +422,10 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginPending, setLoginPending] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaError, setMfaError] = useState("");
+  const [mfaPending, setMfaPending] = useState(false);
   const [passwordChange, setPasswordChange] = useState(null);
   const [page, setPage] = useState(routePage || "overview");
   const [error, setError] = useState("");
@@ -598,6 +605,12 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
     setLoginPending(true);
     try {
       const result = await platformSignIn(loginName.trim(), loginPassword);
+      if (result.mfaRequired) {
+        setMfaChallenge(result.challenge);
+        setMfaCode("");
+        setMfaError("");
+        return;
+      }
       setToken(result.token);
       setSessionUser(result.user);
       setLoginPassword("");
@@ -608,6 +621,28 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
       setLoginError(loginFailure.message || "ورود به پنل سامانه انجام نشد.");
     } finally {
       setLoginPending(false);
+    }
+  }
+
+  async function submitMfaLogin(event) {
+    event.preventDefault();
+    if (!mfaChallenge) return;
+    setMfaError("");
+    setMfaPending(true);
+    try {
+      const result = await platformVerifyMfa(mfaChallenge, mfaCode.trim());
+      setMfaChallenge(null);
+      setMfaCode("");
+      setToken(result.token);
+      setSessionUser(result.user);
+      setLoginPassword("");
+      if (result.user?.mustChangePassword) {
+        setPasswordChange({ currentPassword: loginPassword, forced: true });
+      }
+    } catch (mfaFailure) {
+      setMfaError(mfaFailure.message || "کد تأیید نادرست یا منقضی شده است.");
+    } finally {
+      setMfaPending(false);
     }
   }
 
@@ -1118,7 +1153,10 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
         </button>
         <div className="platform-login-layout">
           {loginHero}
-          <form className="platform-login-card" onSubmit={submitLogin}>
+          <form
+            className="platform-login-card"
+            onSubmit={mfaChallenge ? submitMfaLogin : submitLogin}
+          >
             <div className="platform-brand">
               <span className="brand-mark">
                 <Icon name="bi-buildings" />
@@ -1128,63 +1166,120 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
                 <small>پنل مدیریت سامانه</small>
               </div>
             </div>
-            <h1>ورود مدیر سامانه</h1>
-            <p>
-              این بخش فقط برای مدیران سامانه است و به همهٔ دانشکده‌ها دسترسی مدیریتی
-              می‌دهد.
-            </p>
-            <label className="form-label" htmlFor="platform-username">
-              ایمیل مدیر سامانه
-            </label>
-            <div className="input-icon-wrap">
-              <Icon name="bi-envelope" />
-              <input
-                id="platform-username"
-                className="form-control"
-                value={loginName}
-                onChange={(event) => setLoginName(event.target.value)}
-                type="email"
-                autoComplete="username"
-                placeholder="platform@example.com"
-                dir="ltr"
-                required
-              />
-            </div>
-            <label className="form-label mt-3" htmlFor="platform-password">
-              رمز عبور
-            </label>
-            <PasswordInput
-              id="platform-password"
-              value={loginPassword}
-              onChange={(event) => setLoginPassword(event.target.value)}
-              autoComplete="current-password"
-              placeholder="رمز عبور خود را وارد کنید"
-              required
-            />
-            {loginError && (
-              <p className="login-error" role="alert">
-                <Icon name="bi-exclamation-circle" />
-                <span>{loginError}</span>
-              </p>
+            {mfaChallenge ? (
+              <>
+                <span className="eyebrow">تأیید دومرحله‌ای</span>
+                <h1>کد تأیید را وارد کنید</h1>
+                <p>
+                  رمز عبور شما درست بود. کد ۶ رقمی برنامهٔ احراز هویت یا یکی از
+                  کدهای بازیابی خود را وارد کنید.
+                </p>
+                <label className="form-label" htmlFor="platform-mfa-code">
+                  کد تأیید
+                </label>
+                <input
+                  id="platform-mfa-code"
+                  className="form-control"
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  autoComplete="one-time-code"
+                  placeholder="123456 یا کد بازیابی"
+                  dir="ltr"
+                  autoFocus
+                  required
+                />
+                {mfaError && (
+                  <p className="login-error" role="alert">
+                    <Icon name="bi-exclamation-circle" />
+                    <span>{mfaError}</span>
+                  </p>
+                )}
+                <button
+                  className="btn btn-primary w-100"
+                  type="submit"
+                  disabled={mfaPending}
+                >
+                  {mfaPending ? "در حال تأیید…" : "تأیید و ورود"}
+                  <Icon name="bi-arrow-left-short" />
+                </button>
+                <button
+                  type="button"
+                  className="login-home-link"
+                  disabled={mfaPending}
+                  onClick={() => {
+                    setMfaChallenge(null);
+                    setMfaCode("");
+                    setMfaError("");
+                  }}
+                >
+                  <Icon name="bi-arrow-right" /> بازگشت
+                </button>
+              </>
+            ) : (
+              <>
+                <h1>ورود مدیر سامانه</h1>
+                <p>
+                  این بخش فقط برای مدیران سامانه است و به همهٔ دانشکده‌ها دسترسی
+                  مدیریتی می‌دهد.
+                </p>
+                <label className="form-label" htmlFor="platform-username">
+                  ایمیل مدیر سامانه
+                </label>
+                <div className="input-icon-wrap">
+                  <Icon name="bi-envelope" />
+                  <input
+                    id="platform-username"
+                    className="form-control"
+                    value={loginName}
+                    onChange={(event) => setLoginName(event.target.value)}
+                    type="email"
+                    autoComplete="username"
+                    placeholder="platform@example.com"
+                    dir="ltr"
+                    required
+                  />
+                </div>
+                <label className="form-label mt-3" htmlFor="platform-password">
+                  رمز عبور
+                </label>
+                <PasswordInput
+                  id="platform-password"
+                  value={loginPassword}
+                  onChange={(event) => setLoginPassword(event.target.value)}
+                  autoComplete="current-password"
+                  placeholder="رمز عبور خود را وارد کنید"
+                  required
+                />
+                {loginError && (
+                  <p className="login-error" role="alert">
+                    <Icon name="bi-exclamation-circle" />
+                    <span>{loginError}</span>
+                  </p>
+                )}
+                <button
+                  className="btn btn-primary w-100"
+                  type="submit"
+                  disabled={loginPending}
+                >
+                  {loginPending ? "در حال ورود…" : "ورود به پنل سامانه"}
+                  <Icon name="bi-arrow-left-short" />
+                </button>
+                <div className="platform-login-meta">
+                  <span><Icon name="bi-shield-lock" /> نشست ۸ ساعته</span>
+                  <span><Icon name="bi-journal-text" /> ثبت در گزارش فعالیت</span>
+                </div>
+                <button
+                  type="button"
+                  className="login-home-link"
+                  onClick={() => {
+                    window.location.hash = "#/login";
+                    onExitToSite?.();
+                  }}
+                >
+                  <Icon name="bi-arrow-right" /> بازگشت به ورود دانشکده‌ها
+                </button>
+              </>
             )}
-            <button className="btn btn-primary w-100" type="submit" disabled={loginPending}>
-              {loginPending ? "در حال ورود…" : "ورود به پنل سامانه"}
-              <Icon name="bi-arrow-left-short" />
-            </button>
-            <div className="platform-login-meta">
-              <span><Icon name="bi-shield-lock" /> نشست ۸ ساعته</span>
-              <span><Icon name="bi-journal-text" /> ثبت در گزارش فعالیت</span>
-            </div>
-            <button
-              type="button"
-              className="login-home-link"
-              onClick={() => {
-                window.location.hash = "#/login";
-                onExitToSite?.();
-              }}
-            >
-              <Icon name="bi-arrow-right" /> بازگشت به ورود دانشکده‌ها
-            </button>
           </form>
         </div>
       </div>
@@ -2502,6 +2597,7 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
               </button>
             </div>
           </form>
+          <MfaSettings endpoints={platformMfaEndpoints} />
         </Modal>
       )}
 
