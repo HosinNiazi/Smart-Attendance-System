@@ -704,6 +704,22 @@ export default function App() {
     }
     setRoute(parseRoute(hash));
   }, []);
+
+  // Shared local sign-out. Browser Back can land on the login screen while a
+  // session is still in memory; in that case the session must be closed
+  // cleanly instead of being redirected back into the panel.
+  const leaveSession = useCallback(() => {
+    clearApiToken();
+    clearCachedAppData();
+    setAuthUser(null);
+    setLogin(true);
+    setLoginPassword("");
+    setLoginError("");
+    setMfaChallenge(null);
+    setMfaCode("");
+    setMfaError("");
+    setForcedPasswordChange(null);
+  }, []);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [theme, setTheme] = useState(() => {
     const stored = readStoredValue("smart-attendance:theme", "light");
@@ -941,8 +957,10 @@ export default function App() {
     return () => window.removeEventListener("hashchange", syncRouteFromHash);
   }, []);
 
-  // Keep the address bar honest: unknown routes, panel links while signed out
-  // and auth screens while signed in are corrected with a history replace.
+  // Keep the address bar honest: unknown routes and panel links while signed
+  // out are corrected. Reaching the login/landing URL while signed in is how
+  // the browser Back button leaves the panel, so it closes the session there
+  // instead of pushing the user back into the panel.
   useEffect(() => {
     if (authChecking) return;
     if (route.area === "unknown") {
@@ -954,19 +972,19 @@ export default function App() {
       return;
     }
     if (route.area === "login" && !login) {
-      navigate(
-        loginRole === "student" ? "portal" : "app",
-        loginRole === "student" ? undefined : active,
-        { replace: true },
-      );
+      // Reaching the login URL while signed in means the user pressed Back out
+      // of the panel. End the session instead of bouncing them back inside.
+      if (impersonation) handleExitImpersonation();
+      else leaveSession();
       return;
     }
     if (route.area === "home" && !login) {
-      navigate(
-        loginRole === "student" ? "portal" : "app",
-        loginRole === "student" ? undefined : active,
-        { replace: true },
-      );
+      if (impersonation) {
+        handleExitImpersonation();
+        return;
+      }
+      leaveSession();
+      navigate("login", undefined, { replace: true });
       return;
     }
     if (!login && loginRole === "student" && route.area !== "portal" && route.area !== "platform") {
@@ -980,7 +998,10 @@ export default function App() {
     if (route.area === "platform" && !PLATFORM_PAGES.has(route.page)) {
       navigate("platform", "overview", { replace: true });
     }
-  }, [route, login, loginRole, authChecking, active, navigate]);
+    // handleExitImpersonation is a stable action from this render; including
+    // its changing identity would only re-run the guarded checks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, login, loginRole, authChecking, active, navigate, impersonation, leaveSession]);
 
   // Each section gets its own tab title so several open tabs stay readable.
   useEffect(() => {
@@ -3054,6 +3075,16 @@ export default function App() {
     );
     setLoginPassword("");
     setLogin(false);
+    // Push (not replace) the panel URL: keeping the login entry in history is
+    // what lets the browser Back button return to the login screen later.
+    // Deep links (#/app/<page>) restored from a stored token are left alone.
+    const currentArea = parseRoute().area;
+    if (["login", "home", "unknown"].includes(currentArea)) {
+      navigate(
+        user.role === "student" ? "portal" : "app",
+        user.role === "student" ? undefined : active,
+      );
+    }
     if (adminHas("tickets.view")) refreshTickets().catch(() => {});
     refreshNotifications().catch(() => {});
     if (adminHas("leave.view")) refreshLeaveRequests().catch(() => {});
@@ -3510,12 +3541,7 @@ export default function App() {
               );
             }}
             onLogout={() => {
-              clearApiToken();
-              clearCachedAppData();
-              setAuthUser(null);
-              setForcedPasswordChange(null);
-              setLoginPassword("");
-              setLoginError("");
+              leaveSession();
               navigate("login");
             }}
           />
@@ -4085,11 +4111,8 @@ export default function App() {
           setTheme((current) => (current === "dark" ? "light" : "dark"))
         }
         onLogout={() => {
-          clearApiToken();
-          clearCachedAppData();
-          setLogin(true);
+          leaveSession();
           setLoginName("student@hozorban.local");
-          setLoginPassword("");
           navigate("login");
         }}
         tickets={tickets}
