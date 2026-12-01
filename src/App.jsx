@@ -260,110 +260,6 @@ const ACCESS_ROLE_LABELS = {
   teacher: "استاد",
   student: "دانشجو",
 };
-const STAFF_LOGIN_ROLES = new Set(["admin", "manager", "operator", "viewer"]);
-const ACCESS_ROLE_ICONS = {
-  admin: "bi-shield-check",
-  manager: "bi-mortarboard",
-  operator: "bi-clipboard-check",
-  viewer: "bi-eye",
-  teacher: "bi-easel",
-  student: "bi-mortarboard",
-};
-
-function AccessRoleSelect({ value, onChange }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
-  const buttonRef = useRef(null);
-  const options = Object.entries(ACCESS_ROLE_LABELS);
-  const selectedLabel = ACCESS_ROLE_LABELS[value];
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const closeOnOutsideClick = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpen(false);
-    };
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        buttonRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [open]);
-
-  const moveSelection = (direction) => {
-    const current = options.findIndex(([optionValue]) => optionValue === value);
-    const next = (current + direction + options.length) % options.length;
-    onChange(options[next][0]);
-  };
-
-  return (
-    <div
-      className={`input-icon-wrap login-role-field${open ? " is-open" : ""}`}
-      ref={rootRef}
-    >
-      <Icon name="bi-person-badge" />
-      <button
-        ref={buttonRef}
-        id="access-role"
-        type="button"
-        className="form-select login-role-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls="access-role-options"
-        onClick={() => setOpen((current) => !current)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            if (!open) setOpen(true);
-            moveSelection(event.key === "ArrowDown" ? 1 : -1);
-          }
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            setOpen((current) => !current);
-          }
-        }}
-      >
-        <span>{selectedLabel}</span>
-      </button>
-      {open && (
-        <div
-          className="login-role-menu"
-          id="access-role-options"
-          role="listbox"
-          aria-labelledby="access-role"
-        >
-          {options.map(([optionValue, label]) => (
-            <button
-              key={optionValue}
-              type="button"
-              role="option"
-              aria-selected={value === optionValue}
-              className={`login-role-option${value === optionValue ? " is-selected" : ""}`}
-              onClick={() => {
-                onChange(optionValue);
-                setOpen(false);
-                buttonRef.current?.focus();
-              }}
-            >
-              <span className="login-role-option-icon">
-                <Icon name={ACCESS_ROLE_ICONS[optionValue] || "bi-person-badge"} />
-              </span>
-              <span>{label}</span>
-              {value === optionValue && <Icon name="bi-check2" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function FacultySelect({ id, value, onChange, options = [], disabled = false }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
@@ -861,7 +757,7 @@ export default function App() {
     () => readSessionProfile().photo || "",
   );
   const [loginName, setLoginName] = useState(
-    () => readSessionProfile().email || "admin@hozorban.local",
+    () => readSessionProfile().email || "",
   );
   const [studentNumber, setStudentNumber] = useState(
     () => readSessionProfile().studentId || "",
@@ -934,6 +830,7 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [studentsLoading, setStudentsLoading] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -1314,23 +1211,28 @@ export default function App() {
   }
 
   async function loadFromServer({ silent = false } = {}) {
-    const data = await fetchBootstrap();
-    const adapted = adaptBootstrap(data);
-    applyServerData(adapted);
-    if (loginRole === "admin" && adminHas("registrations.manage")) {
-      try {
-        const regs = await fetchRegistrations();
-        setRegistrations(Array.isArray(regs) ? regs : []);
-      } catch (error) {
-        console.warn("fetchRegistrations failed", error);
+    setStudentsLoading(true);
+    try {
+      const data = await fetchBootstrap();
+      const adapted = adaptBootstrap(data);
+      applyServerData(adapted);
+      if (loginRole === "admin" && adminHas("registrations.manage")) {
+        try {
+          const regs = await fetchRegistrations();
+          setRegistrations(Array.isArray(regs) ? regs : []);
+        } catch (error) {
+          console.warn("fetchRegistrations failed", error);
+        }
       }
+      if (!silent) {
+        notify(
+          `اطلاعات از دیتابیس بارگذاری شد؛ ${adapted.students.length} دانشجو، ${adapted.courses.length} درس و ${adapted.attendance.length} رکورد حضور.`,
+        );
+      }
+      return adapted;
+    } finally {
+      setStudentsLoading(false);
     }
-    if (!silent) {
-      notify(
-        `اطلاعات از دیتابیس بارگذاری شد؛ ${adapted.students.length} دانشجو، ${adapted.courses.length} درس و ${adapted.attendance.length} رکورد حضور.`,
-      );
-    }
-    return adapted;
   }
 
   async function refreshTickets() {
@@ -1905,22 +1807,6 @@ export default function App() {
     }
   }
 
-  function chooseRole(role) {
-    setLoginRole(role);
-    setLoginError("");
-    // The demo credentials are only a convenience; the real role and permissions
-    // always come from the account that signs in. Staff levels leave the field
-    // empty so the staff member types their own email.
-    setLoginName(
-      role === "admin"
-        ? "admin@hozorban.local"
-        : role === "teacher"
-          ? "teacher@hozorban.local"
-          : role === "student"
-            ? "student@hozorban.local"
-            : "",
-    );
-  }
   async function changeFaculty(nextFacultyId) {
     if (!nextFacultyId || nextFacultyId === authUser?.faculty?.id) {
       setFacultySwitcherOpen(false);
@@ -3599,7 +3485,7 @@ export default function App() {
             <span>نسخه نمایشی ۱.۰</span>
           </div>
         </div>
-        <div className="login-form-wrap">
+        <main className="login-form-wrap">
           <form
             className="login-form"
             onSubmit={async (e) => {
@@ -3654,19 +3540,10 @@ export default function App() {
               حضوربان
             </div>
             <span className="eyebrow">خوش آمدید</span>
-            <h1>
-              {STAFF_LOGIN_ROLES.has(loginRole)
-                ? "ورود به پنل دانشکده"
-                : loginRole === "teacher"
-                  ? "ورود به پنل استاد"
-                  : "ورود به پنل دانشجویی"}
-            </h1>
+            <h1>ورود به سامانه</h1>
             <p className="login-subtitle">
-              {STAFF_LOGIN_ROLES.has(loginRole)
-                ? "با حساب کارمند دانشکده وارد شوید؛ سطح دسترسی از حساب شما خوانده می‌شود."
-                : loginRole === "teacher"
-                  ? "برای مدیریت جلسات و ثبت حضور و غیاب کلاس‌ها وارد شوید."
-                  : "برای مشاهدهٔ وضعیت حضور و درس‌های خود وارد شوید."}
+              با حساب کاربری خود وارد شوید؛ نوع دسترسی و امکانات از حساب شما
+              خوانده می‌شود.
             </p>
             <label className="form-label" htmlFor="faculty">
               نام دانشکده
@@ -3678,10 +3555,6 @@ export default function App() {
               options={faculties}
               disabled={!faculties.length}
             />
-            <label className="form-label" htmlFor="access-role">
-              {"\u0646\u0648\u0639 \u062f\u0633\u062a\u0631\u0633\u06cc"}
-            </label>
-            <AccessRoleSelect value={loginRole} onChange={chooseRole} />
             <label className="form-label" htmlFor="username">
               نام کاربری
             </label>
@@ -3787,7 +3660,7 @@ export default function App() {
               © ۱۴۰۵ حضوربان · سامانه مدیریت حضور و غیاب
             </div>
           </form>
-        </div>
+        </main>
         {mfaChallenge && (
           <div
             className="modal-backdrop-custom"
@@ -4344,16 +4217,6 @@ export default function App() {
               )}
             </div>
             <button
-              className="lang-toggle-btn topbar-lang-toggle"
-              type="button"
-              aria-label="تغییر زبان فارسی/انگلیسی"
-              title={rtl ? "Switch to English" : "تغییر به فارسی"}
-              onClick={() => setRtl((current) => !current)}
-            >
-              <Icon name="bi-translate" />
-              {rtl ? "EN" : "فا"}
-            </button>
-            <button
               className="icon-button theme-toggle"
               type="button"
               aria-label={
@@ -4422,6 +4285,7 @@ export default function App() {
           {active === "students" && (
             <Students
               students={filteredStudents}
+              loading={studentsLoading && students.length === 0}
               query={query}
               setQuery={setQuery}
               onAdd={() => setModal(true)}

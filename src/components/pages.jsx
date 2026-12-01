@@ -545,7 +545,7 @@ export function Dashboard({
   );
 }
 
-export function Students({ students, query, setQuery, onAdd, onDelete, onSavePhoto, onImportStudents, onProvisionAccount, onProvisionMissing, onResetPassword }) {
+export function Students({ students, loading = false, query, setQuery, onAdd, onDelete, onSavePhoto, onImportStudents, onProvisionAccount, onProvisionMissing, onResetPassword }) {
   const [importOpen, setImportOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 10;
@@ -607,10 +607,14 @@ export function Students({ students, query, setQuery, onAdd, onDelete, onSavePho
             />
           </div>
           <span className="result-count">
-            {students.length.toLocaleString("fa-IR")} دانشجو
+            {loading
+              ? "در حال بارگذاری…"
+              : `${students.length.toLocaleString("fa-IR")} دانشجو`}
           </span>
         </div>
-        {students.length ? (
+        {loading ? (
+          <SkeletonTable rows={6} columns={8} />
+        ) : students.length ? (
           <>
             <div className="table-responsive">
               <table className="table custom-table align-middle">
@@ -737,16 +741,20 @@ export function Students({ students, query, setQuery, onAdd, onDelete, onSavePho
           </>
         ) : (
           <EmptyState
-            icon="bi-search"
-            title="دانشجویی پیدا نشد"
-            text="عبارت جست‌وجو را تغییر دهید یا دانشجوی جدید اضافه کنید."
+            icon={query ? "bi-search" : "bi-people"}
+            title={query ? "دانشجویی پیدا نشد" : "هنوز دانشجویی ثبت نشده"}
+            text={
+              query
+                ? "عبارت جست‌وجو را تغییر دهید یا دانشجوی جدید اضافه کنید."
+                : "برای شروع، اولین دانشجو را اضافه کنید یا از فایل اکسل ایمپورت کنید."
+            }
           />
         )}
       </div>
       <div className="page-note">
-        <Icon name="bi-info-circle" /> اطلاعات در دیتابیس PostgreSQL ذخیره و در
-        همهٔ بخش‌ها استفاده می‌شود؛ هر دانشجو فقط یک عکس پروفایل دارد که همان
-        عکس مرجع تشخیص چهره نیز هست.
+        <Icon name="bi-info-circle" /> اطلاعات دانشجویان در دیتابیس مرکزی ذخیره
+        و در همهٔ بخش‌ها استفاده می‌شود. برای هر دانشجو می‌توانید تا پنج عکس
+        مرجع ثبت کنید تا تشخیص چهره دقیق‌تر شود.
       </div>
     </>
   );
