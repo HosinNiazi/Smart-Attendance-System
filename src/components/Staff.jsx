@@ -7,6 +7,7 @@ import {
   Select,
   SkeletonTable,
 } from "./shared.jsx";
+import { useConfirm } from "./confirm.jsx";
 import {
   createStaff,
   fetchStaff,
@@ -66,6 +67,7 @@ function faDate(value) {
 }
 
 export function Staff({ onNotify }) {
+  const confirm = useConfirm();
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -171,9 +173,13 @@ export function Staff({ onNotify }) {
   }
 
   async function resetPassword(member) {
-    const ok = window.confirm(
-      `رمز عبور «${member.fullName}» بازنشانی شود؟ رمز فعلی دیگر کار نخواهد کرد.`,
-    );
+    const ok = await confirm({
+      title: "بازنشانی رمز عبور",
+      message: `رمز عبور «${member.fullName}» بازنشانی شود؟ رمز فعلی دیگر کار نخواهد کرد.`,
+      confirmLabel: "بازنشانی رمز",
+      tone: "danger",
+      icon: "bi-key",
+    });
     if (!ok) return;
     setBusyId(member.id);
     try {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EmptyState, Icon, PanelTitle } from "./shared.jsx";
+import { useConfirm } from "./confirm.jsx";
 import {
   fetchExamAttempt,
   fetchMyExams,
@@ -106,6 +107,7 @@ function StudentResultView({ result, exam, title, onExit }) {
 }
 
 function StudentRunner({ initial, onExit, notify, student }) {
+  const confirm = useConfirm();
   const [data, setData] = useState(initial);
   const [answers, setAnswers] = useState(() => {
     const map = {};
@@ -140,9 +142,6 @@ function StudentRunner({ initial, onExit, notify, student }) {
   const answersRef = useRef(answers);
   const submittedRef = useRef(false);
   const dirtyRef = useRef(false);
-  // A native confirm() temporarily blurs the window; it must not count as a
-  // focus loss or cover the paper.
-  const dialogRef = useRef(false);
   const noticeAtRef = useRef(0);
 
   answersRef.current = answers;
@@ -207,7 +206,7 @@ function StudentRunner({ initial, onExit, notify, student }) {
 
   useEffect(() => {
     function hidePaper() {
-      if (submittedRef.current || dialogRef.current) return;
+      if (submittedRef.current) return;
       setCovered(true);
     }
     function warnCopy() {
@@ -245,7 +244,7 @@ function StudentRunner({ initial, onExit, notify, student }) {
       hidePaper();
     }
     function onBlur() {
-      if (submittedRef.current || dialogRef.current) return;
+      if (submittedRef.current) return;
       // A hidden tab also fires blur; count it once as a tab switch only.
       if (document.visibilityState === "visible") focusLossesRef.current += 1;
       hidePaper();
@@ -354,22 +353,18 @@ function StudentRunner({ initial, onExit, notify, student }) {
     }
   }
 
-  function confirmSubmit() {
+  async function confirmSubmit() {
+    if (submitting) return;
     const unanswered = questions.length - Object.keys(answers).length;
     const message = unanswered
       ? `${faNumber(unanswered)} سوال بدون پاسخ است. با این حال آزمون ثبت شود؟`
       : "پاسخ‌های خود را نهایی می‌کنید؟ پس از ثبت امکان تغییر نیست.";
-    // A native confirm() blurs the window; flag it so the anti-cheat cover and
-    // focus-loss counter ignore that temporary blur.
-    dialogRef.current = true;
-    let confirmed = false;
-    try {
-      confirmed = window.confirm(message);
-    } finally {
-      window.setTimeout(() => {
-        dialogRef.current = false;
-      }, 300);
-    }
+    const confirmed = await confirm({
+      title: "ثبت نهایی آزمون",
+      message,
+      confirmLabel: "ثبت نهایی",
+      icon: "bi-send-check",
+    });
     if (!confirmed) return;
     finish(false);
   }

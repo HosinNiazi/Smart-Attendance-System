@@ -2140,3 +2140,11 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
 
 /* screen-reader-only helper */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* shared confirmation dialog */
+.confirm-modal .modal-head{align-items:flex-start}
+.confirm-modal-icon{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;background:#eef2ff;color:var(--primary);font-size:19px;flex-shrink:0}
+.confirm-modal-icon.is-danger{background:#fdeaea;color:#c0392b}
+.confirm-modal-message{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.9}
+:root[data-theme='dark'] .confirm-modal-icon{background:#1c2a3e;color:#9db1ff}
+:root[data-theme='dark'] .confirm-modal-icon.is-danger{background:#3a1a18;color:#ffb4ab}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Badge, EmptyState, Icon, PanelTitle, Select, StatCard } from "./shared.jsx";
+import { useConfirm } from "./confirm.jsx";
 import { JalaliDateInput } from "./JalaliDateInput.jsx";
 import {
   cancelExam,
@@ -1163,6 +1164,7 @@ function ResultsModal({ exam, onClose, notify }) {
 }
 
 export function Exams({ courses = [], accessRole = "teacher", notify }) {
+  const confirm = useConfirm();
   const [exams, setExams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1383,8 +1385,15 @@ export function Exams({ courses = [], accessRole = "teacher", notify }) {
                   </button>
                   {["draft", "cancelled"].includes(exam.status) && (
                     <button type="button" className="row-action" title="حذف آزمون" aria-label={`حذف آزمون ${exam.title || ""}`} disabled={busyId === exam.id}
-                      onClick={() => {
-                        if (!window.confirm("این آزمون پیش‌نویس حذف شود؟")) return;
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "حذف آزمون",
+                          message: "این آزمون پیش‌نویس حذف شود؟",
+                          confirmLabel: "حذف آزمون",
+                          tone: "danger",
+                          icon: "bi-trash3",
+                        });
+                        if (!ok) return;
                         runAction(exam.id, () => deleteExam(exam.id), "آزمون حذف شد.");
                       }}>
                       <Icon name="bi-trash3" />
@@ -1392,8 +1401,15 @@ export function Exams({ courses = [], accessRole = "teacher", notify }) {
                   )}
                   {!isTeacher && !isAdmin ? null : exam.status === "published" && Number(exam.submittedCount) === 0 && (
                     <button type="button" className="row-action" title="لغو آزمون" aria-label={`لغو آزمون ${exam.title || ""}`} disabled={busyId === exam.id}
-                      onClick={() => {
-                        if (!window.confirm("این آزمون لغو شود؟")) return;
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "لغو آزمون",
+                          message: "این آزمون لغو شود؟",
+                          confirmLabel: "لغو آزمون",
+                          tone: "danger",
+                          icon: "bi-x-circle",
+                        });
+                        if (!ok) return;
                         runAction(exam.id, () => cancelExam(exam.id), "آزمون لغو شد.");
                       }}>
                       <Icon name="bi-x-circle" />

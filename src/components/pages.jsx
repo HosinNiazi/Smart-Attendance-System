@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Badge, EmptyState, Icon, PanelTitle, Select, SkeletonCards, SkeletonTable, StatCard, StudentAvatar, TablePager } from "./shared.jsx";
+import { useConfirm } from "./confirm.jsx";
 import { JalaliDateInput } from "./JalaliDateInput.jsx";
 import { TodaySessionPicker } from "./TodaySessionPicker.jsx";
 import { attendanceBlockMessage } from "../sessions/attendanceWindow.js";
@@ -286,7 +287,7 @@ export function Dashboard({
               <Icon name="bi-people" />
             </div>
             <div>
-              <h3>کل دانشجویان</h3>
+              <p className="stat-card-title">کل دانشجویان</p>
               <strong>{students.length.toLocaleString("fa-IR")}</strong>
               <div className="stat-change positive">
                 <Icon name="bi-arrow-up-right" /> دانشجوی ثبت‌شده
@@ -302,7 +303,7 @@ export function Dashboard({
               <Icon name="bi-journal-bookmark" />
             </div>
             <div>
-              <h3>درس‌های فعال</h3>
+              <p className="stat-card-title">درس‌های فعال</p>
               <strong>{courses.length.toLocaleString("fa-IR")}</strong>
               <div className="stat-change positive">
                 <Icon name="bi-arrow-up-right" /> در این نیم‌سال
@@ -318,7 +319,7 @@ export function Dashboard({
               <Icon name="bi-person-check" />
             </div>
             <div>
-              <h3>حاضرین امروز</h3>
+              <p className="stat-card-title">حاضرین امروز</p>
               <strong>{todayPresent.toLocaleString("fa-IR")}</strong>
               <div className="stat-change positive">
                 <Icon name="bi-arrow-up-right" /> از ثبت‌های امروز
@@ -334,7 +335,7 @@ export function Dashboard({
               <Icon name="bi-clock-history" />
             </div>
             <div>
-              <h3>تأخیر و غیبت امروز</h3>
+              <p className="stat-card-title">تأخیر و غیبت امروز</p>
               <strong>{(todayLate + todayAbsent).toLocaleString("fa-IR")}</strong>
               <div className="stat-change negative">
                 <Icon name="bi-arrow-down-right" /> نیازمند بررسی
@@ -546,6 +547,7 @@ export function Dashboard({
 }
 
 export function Students({ students, loading = false, query, setQuery, onAdd, onDelete, onSavePhoto, onImportStudents, onProvisionAccount, onProvisionMissing, onResetPassword }) {
+  const confirm = useConfirm();
   const [importOpen, setImportOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 10;
@@ -698,13 +700,15 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                               className="row-action"
                               title="بازنشانی رمز عبور"
                               aria-label={`بازنشانی رمز عبور ${s.name}`}
-                              onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `برای «${s.name}» رمز موقت جدید ساخته شود؟ رمز فعلی بی‌اعتبار می‌شود.`,
-                                  )
-                                )
-                                  onResetPassword?.(s);
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: "بازنشانی رمز عبور",
+                                  message: `برای «${s.name}» رمز موقت جدید ساخته شود؟ رمز فعلی بی‌اعتبار می‌شود.`,
+                                  confirmLabel: "ساخت رمز موقت",
+                                  tone: "danger",
+                                  icon: "bi-key",
+                                });
+                                if (ok) onResetPassword?.(s);
                               }}
                             >
                               <Icon name="bi-arrow-repeat" />
@@ -723,11 +727,15 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                             className="row-action danger-action"
                             title="حذف دانشجو"
                             aria-label={`حذف دانشجو ${s.name}`}
-                            onClick={() => {
-                              if (
-                                window.confirm(`دانشجوی «${s.name}» حذف شود؟`)
-                              )
-                                onDelete(s.id);
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: "حذف دانشجو",
+                                message: `دانشجوی «${s.name}» حذف شود؟ این عمل قابل بازگشت نیست.`,
+                                confirmLabel: "حذف دانشجو",
+                                tone: "danger",
+                                icon: "bi-trash3",
+                              });
+                              if (ok) onDelete(s.id);
                             }}
                           >
                             <Icon name="bi-trash3" />
@@ -5674,6 +5682,7 @@ export function Teachers({
   onToggleActive,
   onResetPassword,
 }) {
+  const confirm = useConfirm();
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState("new");
   const [form, setForm] = useState({ fullName: "", email: "" });
@@ -5904,13 +5913,15 @@ export function Teachers({
                         {!teacher.isHome && (
                           <button
                             className="btn btn-light-outline"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `استاد «${teacher.fullName}» از این دانشکده حذف شود؟`,
-                                )
-                              )
-                                onRemove(teacher.id);
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: "حذف عضویت استاد",
+                                message: `استاد «${teacher.fullName}» از این دانشکده حذف شود؟`,
+                                confirmLabel: "حذف عضویت",
+                                tone: "danger",
+                                icon: "bi-person-dash",
+                              });
+                              if (ok) onRemove(teacher.id);
                             }}
                           >
                             <Icon name="bi-person-dash" /> حذف عضویت
@@ -5919,14 +5930,17 @@ export function Teachers({
                         {teacher.isHome && teacher.otherFaculties === 0 && (
                           <button
                             className="btn btn-light-outline"
-                            onClick={() => {
-                              if (
-                                teacher.isActive &&
-                                !window.confirm(
-                                  `حساب استاد «${teacher.fullName}» غیرفعال شود؟ ورود او به سامانه مسدود می‌شود.`,
-                                )
-                              )
-                                return;
+                            onClick={async () => {
+                              if (teacher.isActive) {
+                                const ok = await confirm({
+                                  title: "غیرفعال‌کردن حساب استاد",
+                                  message: `حساب استاد «${teacher.fullName}» غیرفعال شود؟ ورود او به سامانه مسدود می‌شود.`,
+                                  confirmLabel: "غیرفعال کن",
+                                  tone: "danger",
+                                  icon: "bi-person-slash",
+                                });
+                                if (!ok) return;
+                              }
                               onToggleActive(teacher.id, !teacher.isActive);
                             }}
                           >

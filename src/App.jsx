@@ -119,6 +119,7 @@ import { HelpChat } from "./help/HelpChat.jsx";
 import { Landing } from "./components/Landing.jsx";
 import PlatformArea, { ImpersonationBanner } from "./components/Platform.jsx";
 import { Staff } from "./components/Staff.jsx";
+import { useConfirm } from "./components/confirm.jsx";
 
 const navGroups = [
   {
@@ -641,6 +642,7 @@ function routeHash(area, page) {
 }
 
 export default function App() {
+  const confirm = useConfirm();
   const [route, setRoute] = useState(() => parseRoute());
   // A stored API token is restored once on startup; the splash below keeps the
   // login screen from flashing while the session is checked.
@@ -1796,9 +1798,13 @@ export default function App() {
       )
         throw new Error("اطلاعات درس‌ها و کلاس‌ها در فایل معتبر نیست.");
       if (
-        !window.confirm(
-          "اطلاعات فعلی با اطلاعات داخل فایل پشتیبان جایگزین شود؟",
-        )
+        !(await confirm({
+          title: "بازیابی پشتیبان",
+          message: "اطلاعات فعلی با اطلاعات داخل فایل پشتیبان جایگزین شود؟",
+          confirmLabel: "جایگزین کن",
+          tone: "danger",
+          icon: "bi-arrow-counterclockwise",
+        }))
       )
         return;
       if (Array.isArray(data.voiceProfiles))
@@ -2639,9 +2645,12 @@ export default function App() {
       notify("فهرست دانشجویان این درس خالی است؛ ابتدا دانشجو اضافه کنید.");
       return false;
     }
-    const confirmed = window.confirm(
-      `جلسهٔ امروز درس «${course.title}» از ساعت ${startTime} تا ${endTime} ایجاد شود؟`,
-    );
+    const confirmed = await confirm({
+      title: "ایجاد جلسهٔ امروز",
+      message: `جلسهٔ امروز درس «${course.title}» از ساعت ${startTime} تا ${endTime} ایجاد شود؟`,
+      confirmLabel: "ایجاد جلسه",
+      icon: "bi-calendar-plus",
+    });
     if (!confirmed) return false;
     setSessionCreating(true);
     try {

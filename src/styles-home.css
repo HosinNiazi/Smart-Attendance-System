@@ -253,7 +253,7 @@
 :root[data-theme="dark"] .stat-card.green .stat-icon { background: linear-gradient(135deg, #14532d, #15803d); color: #4ade80; }
 :root[data-theme="dark"] .stat-card.orange .stat-icon { background: linear-gradient(135deg, #7c2d12, #c2410c); color: #fb923c; }
 
-.stat-card h3 {
+.stat-card-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted, #667085);
