@@ -360,6 +360,7 @@ function QuestionEditor({ question, index, onChange, onRemove, canRemove }) {
             type="button"
             className="row-action"
             title="حذف سوال"
+            aria-label="حذف سوال"
             onClick={onRemove}
           >
             <Icon name="bi-trash3" />
@@ -402,6 +403,7 @@ function QuestionEditor({ question, index, onChange, onRemove, canRemove }) {
               type="button"
               className="row-action"
               title="حذف گزینه"
+              aria-label={`حذف گزینهٔ ${optionIndex + 1}`}
               disabled={question.options.length <= 3}
               onClick={() => removeOption(optionIndex)}
             >
@@ -932,7 +934,7 @@ function ResultsModal({ exam, onClose, notify }) {
                       </td>
                       <td>
                         <div className="exam-row-actions">
-                          <button type="button" className="row-action" title="مهلت یا فرصت اضافه" onClick={() => openAccommodation(row)}>
+                          <button type="button" className="row-action" title="مهلت یا فرصت اضافه" aria-label={`افزودن مهلت یا فرصت برای ${row.studentName || "دانشجو"}`} onClick={() => openAccommodation(row)}>
                             <Icon name="bi-stopwatch" />
                           </button>
                           {row.attemptId && (
@@ -941,7 +943,7 @@ function ResultsModal({ exam, onClose, notify }) {
                             </button>
                           )}
                           {row.attemptId && row.attemptStatus !== "voided" && (
-                            <button type="button" className="row-action" title="ابطال برگه" onClick={() => setVoidTarget(row)}>
+                            <button type="button" className="row-action" title="ابطال برگه" aria-label={`ابطال برگهٔ ${row.studentName || "دانشجو"}`} onClick={() => setVoidTarget(row)}>
                               <Icon name="bi-slash-circle" />
                             </button>
                           )}
@@ -1380,7 +1382,7 @@ export function Exams({ courses = [], accessRole = "teacher", notify }) {
                     <Icon name="bi-bar-chart-line" /> نتایج
                   </button>
                   {["draft", "cancelled"].includes(exam.status) && (
-                    <button type="button" className="row-action" title="حذف آزمون" disabled={busyId === exam.id}
+                    <button type="button" className="row-action" title="حذف آزمون" aria-label={`حذف آزمون ${exam.title || ""}`} disabled={busyId === exam.id}
                       onClick={() => {
                         if (!window.confirm("این آزمون پیش‌نویس حذف شود؟")) return;
                         runAction(exam.id, () => deleteExam(exam.id), "آزمون حذف شد.");
@@ -1389,7 +1391,7 @@ export function Exams({ courses = [], accessRole = "teacher", notify }) {
                     </button>
                   )}
                   {!isTeacher && !isAdmin ? null : exam.status === "published" && Number(exam.submittedCount) === 0 && (
-                    <button type="button" className="row-action" title="لغو آزمون" disabled={busyId === exam.id}
+                    <button type="button" className="row-action" title="لغو آزمون" aria-label={`لغو آزمون ${exam.title || ""}`} disabled={busyId === exam.id}
                       onClick={() => {
                         if (!window.confirm("این آزمون لغو شود؟")) return;
                         runAction(exam.id, () => cancelExam(exam.id), "آزمون لغو شد.");

@@ -260,6 +260,13 @@ const ACCESS_ROLE_LABELS = {
   teacher: "استاد",
   student: "دانشجو",
 };
+// One source of truth for the displayed version (package.json via Vite).
+const APP_VERSION =
+  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.0";
+const APP_VERSION_FA = APP_VERSION.replace(
+  /\d/g,
+  (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)],
+);
 function FacultySelect({ id, value, onChange, options = [], disabled = false }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
@@ -359,6 +366,48 @@ function FacultySelect({ id, value, onChange, options = [], disabled = false }) 
   );
 }
 
+function PasswordInput({
+  id,
+  value,
+  onChange,
+  autoComplete,
+  minLength,
+  required = false,
+  placeholder,
+  disabled = false,
+  icon,
+  dir,
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="input-icon-wrap password-field">
+      {icon ? <Icon name={icon} /> : null}
+      <input
+        id={id}
+        className="form-control"
+        type={visible ? "text" : "password"}
+        value={value}
+        onChange={onChange}
+        autoComplete={autoComplete}
+        minLength={minLength}
+        required={required}
+        placeholder={placeholder}
+        disabled={disabled}
+        dir={dir}
+      />
+      <button
+        type="button"
+        className="password-toggle"
+        aria-label={visible ? "پنهان کردن رمز عبور" : "نمایش رمز عبور"}
+        title={visible ? "پنهان کردن رمز عبور" : "نمایش رمز عبور"}
+        onClick={() => setVisible((current) => !current)}
+      >
+        <Icon name={visible ? "bi-eye-slash" : "bi-eye"} />
+      </button>
+    </div>
+  );
+}
+
 // Non-dismissible dialog shown when an admin-created teacher signs in with the
 // temporary password. The teacher must set a new password before using the panel.
 function ForcedPasswordChange({ user, currentPassword = "", onDone, onLogout }) {
@@ -420,44 +469,43 @@ function ForcedPasswordChange({ user, currentPassword = "", onDone, onLogout }) 
         </p>
         <form onSubmit={submit} style={{ marginTop: 12 }}>
           {needsCurrentPassword && (
-            <label className="form-label">
-              رمز عبور فعلی (موقت)
-              <input
-                className="form-control"
-                type="password"
+            <>
+              <label className="form-label" htmlFor="forced-old-password">
+                رمز عبور فعلی (موقت)
+              </label>
+              <PasswordInput
+                id="forced-old-password"
                 dir="ltr"
                 autoComplete="current-password"
                 value={oldPassword}
                 disabled={pending}
                 onChange={(event) => setOldPassword(event.target.value)}
               />
-            </label>
+            </>
           )}
-          <label className="form-label">
+          <label className="form-label" htmlFor="forced-new-password">
             رمز عبور جدید
-            <input
-              className="form-control"
-              type="password"
-              dir="ltr"
-              autoComplete="new-password"
-              value={newPassword}
-              disabled={pending}
-              onChange={(event) => setNewPassword(event.target.value)}
-              placeholder="حداقل ۸ کاراکتر"
-            />
           </label>
-          <label className="form-label">
+          <PasswordInput
+            id="forced-new-password"
+            dir="ltr"
+            autoComplete="new-password"
+            value={newPassword}
+            disabled={pending}
+            onChange={(event) => setNewPassword(event.target.value)}
+            placeholder="حداقل ۸ کاراکتر"
+          />
+          <label className="form-label" htmlFor="forced-confirm-password">
             تکرار رمز عبور جدید
-            <input
-              className="form-control"
-              type="password"
-              dir="ltr"
-              autoComplete="new-password"
-              value={confirmPassword}
-              disabled={pending}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-            />
           </label>
+          <PasswordInput
+            id="forced-confirm-password"
+            dir="ltr"
+            autoComplete="new-password"
+            value={confirmPassword}
+            disabled={pending}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+          />
           {error && (
             <p className="login-error" role="alert">
               {error}
@@ -515,6 +563,26 @@ function readSessionProfile() {
   } catch {
     return {};
   }
+}
+
+// Display name and avatar chosen on the profile page are a per-account, per-device
+// preference (the API has no generic display-name endpoint), so they live in
+// localStorage keyed by user id and survive reloads on this device.
+const PROFILE_VIEW_KEY = "smart-attendance:profile-view";
+
+function readStoredProfileView(userId) {
+  if (!userId) return {};
+  const all = readStoredValue(PROFILE_VIEW_KEY, null);
+  const entry = all && typeof all === "object" ? all[userId] : null;
+  return entry && typeof entry === "object" ? entry : {};
+}
+
+function writeStoredProfileView(userId, value) {
+  if (!userId) return false;
+  const all = readStoredValue(PROFILE_VIEW_KEY, null);
+  const next = all && typeof all === "object" ? { ...all } : {};
+  next[userId] = value;
+  return writeStoredValue(PROFILE_VIEW_KEY, next);
 }
 
 function normalizeStudentLogin(value) {
@@ -831,6 +899,10 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [studentsLoading, setStudentsLoading] = useState(false);
+  const [navQuery, setNavQuery] = useState("");
+  const [collapsedNavGroups, setCollapsedNavGroups] = useState(
+    () => new Set(),
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -1162,6 +1234,25 @@ export default function App() {
       items: group.items.filter((item) => allowedPages.has(item.id)),
     }))
     .filter((group) => group.items.length > 0);
+  const normalizedNavQuery = navQuery.trim().toLowerCase();
+  const filteredNavGroups = visibleNavGroups
+    .map((group) => ({
+      ...group,
+      items: normalizedNavQuery
+        ? group.items.filter((item) =>
+            item.label.toLowerCase().includes(normalizedNavQuery),
+          )
+        : group.items,
+    }))
+    .filter((group) => group.items.length > 0);
+  const toggleNavGroup = (title) => {
+    setCollapsedNavGroups((current) => {
+      const next = new Set(current);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
+      return next;
+    });
+  };
   const allowedPagesKey = [...allowedPages].sort().join(",");
   // A role change (or a stale deep link) may leave the current page outside the
   // allowed set; fall back to the first permitted screen instead of a blank page.
@@ -1754,12 +1845,19 @@ export default function App() {
       notify("نام نمایشی را وارد کنید.");
       return;
     }
-    const value = { name, photo: nextProfile.photo || "", role: loginRole };
+    const photo = nextProfile.photo || "";
+    const userId = authUser?.id || readSessionProfile().userId || "";
+    const value = { name, photo, role: loginRole };
     try {
       sessionStorage.setItem("smart-attendance:profile", JSON.stringify(value));
+      const persisted = writeStoredProfileView(userId, { name, photo });
       setLoginName(name);
-      setProfilePhoto(value.photo);
-      notify("پروفایل برای نشست فعلی ذخیره شد.");
+      setProfilePhoto(photo);
+      notify(
+        persisted
+          ? "پروفایل روی این دستگاه برای حساب شما ذخیره شد."
+          : "پروفایل در این نشست ذخیره شد؛ ذخیره‌سازی دائمی مرورگر در دسترس نبود.",
+      );
     } catch (error) {
       console.warn("Could not save session profile", error);
       notify("ذخیره پروفایل انجام نشد؛ تصویر کوچک‌تری انتخاب کنید.");
@@ -2942,16 +3040,20 @@ export default function App() {
       if (announce)
         notify("ورود موفق بود، اما دریافت اطلاعات دیتابیس با مشکل مواجه شد.");
     }
-    const signedInName = user.name;
     const signedInStudentId = user.studentId || "";
-    setLoginName(signedInName);
+    const savedView = readStoredProfileView(user.id);
+    const displayName = savedView.name || user.name;
+    const displayPhoto =
+      (user.role === "student" ? "" : savedView.photo) || user.avatarUrl || "";
+    setLoginName(displayName);
     setLoginRole(user.role);
     setStudentNumber(signedInStudentId);
-    setProfilePhoto(user.avatarUrl || "");
+    setProfilePhoto(displayPhoto);
     sessionStorage.setItem(
       "smart-attendance:profile",
       JSON.stringify({
-        name: signedInName,
+        name: displayName,
+        photo: displayPhoto,
         role: user.role,
         accessRole: user.staffRole || user.role,
         userId: user.id,
@@ -2995,14 +3097,14 @@ export default function App() {
         : 60 * 60,
     );
     setAuthUser(result.user);
-    setLoginName(result.user?.name || "مدیر سامانه");
+    setLoginName(result.user?.name || "کاربر دانشکده");
     setLoginRole("admin");
     setStudentNumber("");
     setProfilePhoto("");
     sessionStorage.setItem(
       "smart-attendance:profile",
       JSON.stringify({
-        name: result.user?.name || "مدیر سامانه",
+        name: result.user?.name || "کاربر دانشکده",
         role: "admin",
         userId: result.user?.id,
         email: "",
@@ -3281,30 +3383,29 @@ export default function App() {
                 <form onSubmit={submitResetPassword}>
                   <label className="form-label" htmlFor="reset-new-password">
                     رمز عبور جدید
-                    <input
-                      id="reset-new-password"
-                      className="form-control"
-                      type="password"
-                      value={resetNewPassword}
-                      autoComplete="new-password"
-                      onChange={(e) => setResetNewPassword(e.target.value)}
-                      minLength={8}
-                      required
-                    />
                   </label>
-                  <label className="form-label mt-3" htmlFor="reset-confirm-password">
+                  <PasswordInput
+                    id="reset-new-password"
+                    value={resetNewPassword}
+                    autoComplete="new-password"
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                  <label
+                    className="form-label mt-3"
+                    htmlFor="reset-confirm-password"
+                  >
                     تکرار رمز عبور جدید
-                    <input
-                      id="reset-confirm-password"
-                      className="form-control"
-                      type="password"
-                      value={resetConfirmPassword}
-                      autoComplete="new-password"
-                      onChange={(e) => setResetConfirmPassword(e.target.value)}
-                      minLength={8}
-                      required
-                    />
                   </label>
+                  <PasswordInput
+                    id="reset-confirm-password"
+                    value={resetConfirmPassword}
+                    autoComplete="new-password"
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    minLength={8}
+                    required
+                  />
                   {resetError && (
                     <div className="exam-form-error" role="alert">
                       <Icon name="bi-exclamation-triangle-fill" />
@@ -3482,7 +3583,7 @@ export default function App() {
           </div>
           <div className="login-art-bottom">
             <span>مدیریت هوشمند کلاس‌ها</span>
-            <span>نسخه نمایشی ۱.۰</span>
+            <span>نسخه {APP_VERSION_FA}</span>
           </div>
         </div>
         <main className="login-form-wrap">
@@ -3575,19 +3676,15 @@ export default function App() {
             <label className="form-label mt-3" htmlFor="password">
               رمز عبور
             </label>
-            <div className="input-icon-wrap">
-              <Icon name="bi-lock" />
-              <input
-                id="password"
-                className="form-control"
-                type="password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                autoComplete="current-password"
-                placeholder="رمز عبور"
-                required
-              />
-            </div>
+            <PasswordInput
+              id="password"
+              icon="bi-lock"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              autoComplete="current-password"
+              placeholder="رمز عبور"
+              required
+            />
             {regNotice && (
               <p className="login-success" role="status">
                 {regNotice}
@@ -4086,22 +4183,59 @@ export default function App() {
           )}
         </div>
         <nav className="side-nav">
-          {visibleNavGroups.map((group) => (
-            <div className="nav-group" key={group.title}>
-              <div className="nav-group-title">{group.title}</div>
-              {group.items.map((item) => (
+          <div className="side-nav-search">
+            <Icon name="bi-search" />
+            <input
+              type="search"
+              value={navQuery}
+              onChange={(event) => setNavQuery(event.target.value)}
+              placeholder="جست‌وجوی منو…"
+              aria-label="جست‌وجوی منو"
+            />
+            {navQuery && (
+              <button
+                type="button"
+                aria-label="پاک کردن جست‌وجو"
+                onClick={() => setNavQuery("")}
+              >
+                <Icon name="bi-x-lg" />
+              </button>
+            )}
+          </div>
+          {filteredNavGroups.map((group) => {
+            const collapsed =
+              !normalizedNavQuery && collapsedNavGroups.has(group.title);
+            return (
+              <div className="nav-group" key={group.title}>
                 <button
-                  key={item.id}
-                  className={`nav-link-custom ${active === item.id ? "active" : ""}`}
-                  onClick={() => go(item.id)}
+                  type="button"
+                  className={`nav-group-title${collapsed ? " is-collapsed" : ""}`}
+                  aria-expanded={!collapsed}
+                  onClick={() => toggleNavGroup(group.title)}
                 >
-                  <Icon name={item.icon} />
-                  <span>{item.label}</span>
-                  {item.id === "face" && <span className="nav-new">AI</span>}
+                  <span>{group.title}</span>
+                  <Icon name="bi-chevron-down" />
                 </button>
-              ))}
-            </div>
-          ))}
+                {!collapsed &&
+                  group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      className={`nav-link-custom ${active === item.id ? "active" : ""}`}
+                      onClick={() => go(item.id)}
+                    >
+                      <Icon name={item.icon} />
+                      <span>{item.label}</span>
+                      {item.id === "face" && <span className="nav-new">AI</span>}
+                    </button>
+                  ))}
+              </div>
+            );
+          })}
+          {normalizedNavQuery && filteredNavGroups.length === 0 && (
+            <p className="side-nav-empty">
+              صفحه‌ای با این عنوان پیدا نشد.
+            </p>
+          )}
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card">
@@ -4115,8 +4249,8 @@ export default function App() {
             </button>
           </div>
           <div className="sidebar-version">
-            <span className="version-dot" /> نسخه ۱.۰.۰{" "}
-            <span>نسخه آزمایشی</span>
+            <span className="version-dot" /> نسخه {APP_VERSION_FA}
+            <span>پایدار</span>
           </div>
         </div>
       </aside>
@@ -4146,6 +4280,12 @@ export default function App() {
                 className="icon-button notification-button"
                 type="button"
                 title="اعلان‌ها"
+                aria-label={
+                  unreadCount > 0
+                    ? `اعلان‌ها، ${unreadCount} اعلان خوانده‌نشده`
+                    : "اعلان‌ها"
+                }
+                aria-expanded={notificationsOpen}
                 onClick={() => setNotificationsOpen((value) => !value)}
               >
                 <Icon name="bi-bell" />

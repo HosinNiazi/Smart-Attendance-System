@@ -669,6 +669,11 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                                 : "ثبت عکس پروفایل"
                             }
                           >
+                            <span className="sr-only">
+                              {s.faceImage
+                                ? `تغییر عکس پروفایل ${s.name}`
+                                : `ثبت عکس پروفایل ${s.name}`}
+                            </span>
                             <Icon
                               name={
                                 s.faceImage ? "bi-pencil-square" : "bi-camera"
@@ -692,6 +697,7 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                             <button
                               className="row-action"
                               title="بازنشانی رمز عبور"
+                              aria-label={`بازنشانی رمز عبور ${s.name}`}
                               onClick={() => {
                                 if (
                                   window.confirm(
@@ -707,6 +713,7 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                             <button
                               className="row-action"
                               title="ساخت حساب کاربری"
+                              aria-label={`ساخت حساب کاربری برای ${s.name}`}
                               onClick={() => onProvisionAccount?.(s)}
                             >
                               <Icon name="bi-key" />
@@ -715,6 +722,7 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                           <button
                             className="row-action danger-action"
                             title="حذف دانشجو"
+                            aria-label={`حذف دانشجو ${s.name}`}
                             onClick={() => {
                               if (
                                 window.confirm(`دانشجوی «${s.name}» حذف شود؟`)
@@ -3358,7 +3366,7 @@ export function Settings({
       <PanelTitle
         eyebrow="پیکربندی سامانه"
         title="تنظیمات"
-        description="تنظیمات عمومی نسخه نمایشی سامانه را مدیریت کنید."
+        description="تنظیمات عمومی سامانه را مدیریت کنید."
         action={
           <button className="btn btn-primary" onClick={onSave}>
             <Icon name="bi-check2" /> ذخیره تغییرات
@@ -3383,6 +3391,7 @@ export function Settings({
             </div>
             <input
               className="form-control settings-input"
+              aria-label="نام سامانه"
               value={settings.name}
               onChange={(e) => update("name", e.target.value)}
             />
@@ -3397,6 +3406,7 @@ export function Settings({
               min="0"
               max="120"
               className="form-control settings-input narrow"
+              aria-label="حد مجاز تأخیر (دقیقه)"
               value={settings.lateAfter}
               onChange={(e) => update("lateAfter", e.target.value)}
             />
@@ -3420,6 +3430,7 @@ export function Settings({
             <label className="switch">
               <input
                 type="checkbox"
+                aria-label="اعلان‌های سامانه"
                 checked={settings.notifications}
                 onChange={(e) => update("notifications", e.target.checked)}
               />
@@ -3434,6 +3445,7 @@ export function Settings({
             <label className="switch">
               <input
                 type="checkbox"
+                aria-label="ماژول تشخیص چهره"
                 checked={settings.faceRecognition}
                 onChange={(e) => update("faceRecognition", e.target.checked)}
               />
@@ -3454,6 +3466,7 @@ export function Settings({
               min="0.3"
               max="0.7"
               className="form-control settings-input narrow"
+              aria-label="آستانهٔ تطبیق چهره"
               value={settings.faceDistance ?? 0.54}
               onChange={(e) => update("faceDistance", e.target.value)}
             />
@@ -3471,6 +3484,7 @@ export function Settings({
               min="0"
               max="0.2"
               className="form-control settings-input narrow"
+              aria-label="حاشیهٔ اطمینان چهره"
               value={settings.faceMargin ?? 0.035}
               onChange={(e) => update("faceMargin", e.target.value)}
             />
@@ -3488,6 +3502,7 @@ export function Settings({
               min="1"
               max="10"
               className="form-control settings-input narrow"
+              aria-label="حداقل فریم تأیید (حالت کلاس)"
               value={settings.faceMinFrames ?? 3}
               onChange={(e) => update("faceMinFrames", e.target.value)}
             />
@@ -3502,6 +3517,7 @@ export function Settings({
             <label className="switch">
               <input
                 type="checkbox"
+                aria-label="الزام تأیید زنده‌بودن (پلک)"
                 checked={settings.faceLiveness !== false}
                 onChange={(e) => update("faceLiveness", e.target.checked)}
               />
@@ -3527,7 +3543,7 @@ export function Settings({
           <div>
             <h3>پشتیبان‌گیری و بازیابی</h3>
             <p>
-              نسخهٔ پشتیبان JSON از داده‌های این مرورگر بسازید یا بازیابی کنید.
+              یک فایل پشتیبان JSON از داده‌های سامانه بسازید یا بازیابی کنید.
               <br />
               <small>
                 برای انتخاب محتوای پشتیبان، گزینه‌های زیر را تنظیم کنید:
@@ -4045,8 +4061,9 @@ export function Profile({ name, role, photo, onSave, loginHistory = [], historyE
                 </small>
               )}
               <p className="profile-session-note">
-                <Icon name="bi-info-circle" /> تصویر این پروفایل فقط تا پایان
-                نشست فعلی مرورگر نگهداری می‌شود.
+                <Icon name="bi-info-circle" /> نام و تصویر پروفایل روی این دستگاه
+                برای حساب شما نگهداری می‌شود. تصویر آواتار سراسری برای دانشجویان
+                از پنل دانشجویی و روی سرور ثبت می‌شود.
               </p>
             </div>
           </div>
