@@ -2148,3 +2148,35 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
 .confirm-modal-message{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.9}
 :root[data-theme='dark'] .confirm-modal-icon{background:#1c2a3e;color:#9db1ff}
 :root[data-theme='dark'] .confirm-modal-icon.is-danger{background:#3a1a18;color:#ffb4ab}
+
+/* ---- dark mode: destructive row buttons ---- */
+:root[data-theme="dark"] .row-action:not(.photo-action){background:#2a1d24;border-color:#4a2f39;color:#ff9caa}
+:root[data-theme="dark"] .row-action:not(.photo-action):hover{background:#3a2730;border-color:#5e3a46;color:#ffc0c8}
+
+/* ---- mobile polish: touch targets, tables, modal, long notes ---- */
+@media (max-width:700px){
+  .btn{min-height:40px}
+  .icon-button,.mobile-menu-btn,.sidebar-close{width:40px;height:40px}
+  .row-action,.row-action.photo-action,.pager-btn{width:40px;height:40px;min-width:40px}
+  .student-actions-cell{gap:6px}
+  .mini-status{width:36px;height:36px}
+  .nav-group-title{min-height:40px;display:flex;align-items:center;padding-top:8px;padding-bottom:8px}
+
+  .table-responsive{-webkit-overflow-scrolling:touch;box-shadow:inset 10px 0 12px -12px #10182838}
+  .data-card .custom-table thead th:first-child,
+  .data-card .custom-table tbody td:first-child{position:sticky;right:0;z-index:2;background:var(--surface);box-shadow:-7px 0 9px -9px #10182840}
+  .data-card .custom-table thead th:first-child{background:#fafbfe;z-index:3}
+  .data-card .custom-table tbody tr:hover td:first-child{background:#fcfcff}
+  :root[data-theme="dark"] .data-card .custom-table thead th:first-child{background:#1b283a}
+  :root[data-theme="dark"] .data-card .custom-table tbody td:first-child{background:#141e2c}
+  :root[data-theme="dark"] .data-card .custom-table tbody tr:hover td:first-child{background:#1b283a}
+
+  .custom-modal{max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}
+  .toast-custom{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:none}
+
+  .voice-student-list,.voice-student{min-width:0}
+
+  .backup-privacy-note{flex-wrap:wrap}
+  .backup-privacy-note>ul{flex:1 1 100%;min-width:0;grid-template-columns:1fr !important;margin-left:0 !important}
+  .backup-privacy-note>small{flex:1 1 100%;min-width:0}
+}
