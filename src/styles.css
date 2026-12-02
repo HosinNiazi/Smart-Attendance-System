@@ -2162,6 +2162,7 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
   .mini-status{width:36px;height:36px}
   .nav-group-title{min-height:40px;display:flex;align-items:center;padding-top:8px;padding-bottom:8px}
 
+  .content-card.data-card:has(.mobile-cards){padding:0}
   .table-responsive{-webkit-overflow-scrolling:touch;box-shadow:inset 10px 0 12px -12px #10182838}
   .data-card .custom-table thead th:first-child,
   .data-card .custom-table tbody td:first-child{position:sticky;right:0;z-index:2;background:var(--surface);box-shadow:-7px 0 9px -9px #10182840}
@@ -2179,4 +2180,25 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
   .backup-privacy-note{flex-wrap:wrap}
   .backup-privacy-note>ul{flex:1 1 100%;min-width:0;grid-template-columns:1fr !important;margin-left:0 !important}
   .backup-privacy-note>small{flex:1 1 100%;min-width:0}
+}
+
+/* ---- mobile cards for the main data tables ---- */
+@media (max-width:700px){
+  .table-responsive:has(> .custom-table.mobile-cards){overflow:visible;box-shadow:none}
+  .custom-table.mobile-cards{display:block;width:100%}
+  .custom-table.mobile-cards thead{display:none}
+  .custom-table.mobile-cards tbody{display:grid;gap:12px;padding:12px}
+  .custom-table.mobile-cards tbody tr{display:block;min-width:0;padding:4px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 6px 16px #1018280a}
+  .custom-table.mobile-cards tbody td{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0 !important;padding:9px 0;border:0;border-bottom:1px dashed var(--line);white-space:normal;line-height:1.8;overflow-wrap:anywhere}
+  .custom-table.mobile-cards tbody td[dir="ltr"]{word-break:break-word}
+  .custom-table.mobile-cards tbody td::before{content:attr(data-label);flex:0 0 auto;color:var(--muted);font-size:11px;font-weight:600}
+  .custom-table.mobile-cards tbody td:first-child{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .custom-table.mobile-cards tbody td:first-child::before{display:none}
+  .custom-table.mobile-cards tbody td:last-child{padding-bottom:10px;border-bottom:0}
+  .custom-table.mobile-cards tbody td[data-label="عملیات"]{display:block}
+  .custom-table.mobile-cards tbody td[data-label="عملیات"]::before{display:none}
+  .custom-table.mobile-cards tbody td[data-label="عملیات"] .student-actions-cell{width:100%;flex-wrap:wrap;justify-content:flex-start}
+  .custom-table.mobile-cards tbody td[data-label="عملیات"] .btn{flex:1 1 auto}
+  .custom-table.mobile-cards tbody tr:hover{background:var(--surface)}
+  :root[data-theme="dark"] .custom-table.mobile-cards tbody tr{box-shadow:none}
 }

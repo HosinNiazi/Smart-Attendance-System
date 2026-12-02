@@ -260,7 +260,7 @@ export function Staff({ onNotify }) {
           <SkeletonTable rows={4} columns={5} />
         ) : staff.length ? (
           <div className="table-responsive">
-            <table className="table custom-table align-middle">
+            <table className="table custom-table align-middle mobile-cards">
               <thead>
                 <tr>
                   <th>کارمند</th>
@@ -287,10 +287,10 @@ export function Staff({ onNotify }) {
                         </div>
                       </div>
                     </td>
-                    <td dir="ltr" style={{ textAlign: "right" }}>
+                    <td dir="ltr" style={{ textAlign: "right" }} data-label="ایمیل">
                       {member.email}
                     </td>
-                    <td style={{ minWidth: 190 }}>
+                    <td style={{ minWidth: 190 }} data-label="سطح دسترسی">
                       <Select
                         className="form-select"
                         value={member.level}
@@ -307,13 +307,13 @@ export function Staff({ onNotify }) {
                         ))}
                       </Select>
                     </td>
-                    <td>
+                    <td data-label="وضعیت">
                       <Badge tone={member.isActive ? "success" : "neutral"}>
                         {member.isActive ? "فعال" : "غیرفعال"}
                       </Badge>
                     </td>
-                    <td>{faDate(member.lastLoginAt)}</td>
-                    <td>
+                    <td data-label="آخرین ورود">{faDate(member.lastLoginAt)}</td>
+                    <td data-label="عملیات">
                       <div className="student-actions-cell">
                         <button
                           className="btn btn-light-outline btn-sm"

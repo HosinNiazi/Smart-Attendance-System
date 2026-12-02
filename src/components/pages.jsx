@@ -619,7 +619,7 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
         ) : students.length ? (
           <>
             <div className="table-responsive">
-              <table className="table custom-table align-middle">
+              <table className="table custom-table align-middle mobile-cards">
                 <thead>
                   <tr>
                     <th>دانشجو</th>
@@ -645,23 +645,23 @@ export function Students({ students, loading = false, query, setQuery, onAdd, on
                           <strong>{s.name}</strong>
                         </div>
                       </td>
-                      <td className="id-cell">{s.id}</td>
-                      <td>{s.major}</td>
-                      <td>{s.term}</td>
-                      <td>{s.phone || "—"}</td>
-                      <td>
+                      <td className="id-cell" data-label="شماره دانشجویی">{s.id}</td>
+                      <td data-label="رشته تحصیلی">{s.major}</td>
+                      <td data-label="ترم">{s.term}</td>
+                      <td data-label="شماره تماس">{s.phone || "—"}</td>
+                      <td data-label="وضعیت">
                         <Badge tone={s.status === "فعال" ? "success" : "neutral"}>
                           {s.status}
                         </Badge>
                       </td>
-                      <td>
+                      <td data-label="حساب کاربری">
                         {s.hasAccount ? (
                           <Badge tone="success">فعال</Badge>
                         ) : (
                           <Badge tone="warning">بدون حساب</Badge>
                         )}
                       </td>
-                      <td>
+                      <td data-label="عملیات">
                         <div className="student-actions-cell">
                           <label
                             className="row-action photo-action"
@@ -5858,7 +5858,7 @@ export function Teachers({
           <SkeletonTable rows={4} columns={6} />
         ) : teachers.length ? (
           <div className="table-responsive">
-            <table className="table custom-table align-middle teachers-table">
+            <table className="table custom-table align-middle teachers-table mobile-cards">
               <thead>
                 <tr>
                   <th>نام و نام خانوادگی</th>
@@ -5875,15 +5875,15 @@ export function Teachers({
                     <td>
                       <strong>{teacher.fullName}</strong>
                     </td>
-                    <td dir="ltr" style={{ textAlign: "right" }}>
+                    <td dir="ltr" style={{ textAlign: "right" }} data-label="ایمیل (نام کاربری)">
                       {teacher.email}
                     </td>
-                    <td>
+                    <td data-label="نوع عضویت">
                       <Badge tone={teacher.isHome ? "success" : "warning"}>
                         {teacher.isHome ? "دانشکدهٔ اصلی" : "عضو مهمان"}
                       </Badge>
                     </td>
-                    <td title={teacher.addedByEmail || ""}>
+                    <td title={teacher.addedByEmail || ""} data-label="افزودن‌کننده">
                       {teacher.addedByName ? (
                         <>
                           <strong>{teacher.addedByName}</strong>
@@ -5903,12 +5903,12 @@ export function Teachers({
                         </span>
                       )}
                     </td>
-                    <td>
+                    <td data-label="وضعیت">
                       <Badge tone={teacher.isActive ? "success" : "danger"}>
                         {teacher.isActive ? "فعال" : "غیرفعال"}
                       </Badge>
                     </td>
-                    <td>
+                    <td data-label="عملیات">
                       <div className="student-actions-cell">
                         {!teacher.isHome && (
                           <button
