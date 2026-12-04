@@ -383,6 +383,7 @@ export function Staff({ onNotify }) {
                 className="icon-button"
                 type="button"
                 disabled={pending}
+                aria-label="بستن"
                 onClick={() => setCreateOpen(false)}
               >
                 <Icon name="bi-x-lg" />
@@ -490,6 +491,7 @@ export function Staff({ onNotify }) {
               <button
                 className="icon-button"
                 type="button"
+                aria-label="بستن"
                 onClick={() => setCredentials(null)}
               >
                 <Icon name="bi-x-lg" />

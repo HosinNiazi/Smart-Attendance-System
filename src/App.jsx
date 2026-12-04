@@ -3485,6 +3485,7 @@ export default function App() {
                   type="button"
                   className="icon-button"
                   disabled={forgotPending}
+                  aria-label="بستن"
                   onClick={() => setForgotOpen(false)}
                 >
                   <Icon name="bi-x-lg" />
@@ -3885,6 +3886,7 @@ export default function App() {
                   className="icon-button"
                   type="button"
                   disabled={regPending}
+                  aria-label="بستن"
                   onClick={() => setRegModal(false)}
                 >
                   <Icon name="bi-x-lg" />
@@ -4863,15 +4865,22 @@ export default function App() {
             if (e.target === e.currentTarget) setModal(false);
           }}
         >
-          <form className="custom-modal" onSubmit={addStudent}>
+          <form
+            className="custom-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-student-title"
+            onSubmit={addStudent}
+          >
             <div className="modal-head">
               <div>
                 <span className="eyebrow">مدیریت آموزشی</span>
-                <h3>افزودن دانشجوی جدید</h3>
+                <h3 id="add-student-title">افزودن دانشجوی جدید</h3>
               </div>
               <button
                 type="button"
                 className="icon-button"
+                aria-label="بستن"
                 onClick={() => setModal(false)}
               >
                 <Icon name="bi-x-lg" />
@@ -4996,6 +5005,7 @@ export default function App() {
               <button
                 type="button"
                 className="icon-button"
+                aria-label="بستن"
                 onClick={() => setCredentials(null)}
               >
                 <Icon name="bi-x-lg" />

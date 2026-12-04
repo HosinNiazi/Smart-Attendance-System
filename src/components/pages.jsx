@@ -6007,6 +6007,7 @@ export function Teachers({
                 className="icon-button"
                 type="button"
                 disabled={pending || lookupPending}
+                aria-label="بستن"
                 onClick={closeModal}
               >
                 <Icon name="bi-x-lg" />
@@ -6164,6 +6165,7 @@ export function Teachers({
               <button
                 className="icon-button"
                 type="button"
+                aria-label="بستن"
                 onClick={() => setCreated(null)}
               >
                 <Icon name="bi-x-lg" />
@@ -6226,6 +6228,7 @@ export function Teachers({
               <button
                 className="icon-button"
                 type="button"
+                aria-label="بستن"
                 onClick={() => setResetResult(null)}
               >
                 <Icon name="bi-x-lg" />

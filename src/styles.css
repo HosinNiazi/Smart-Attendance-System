@@ -2202,3 +2202,7 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
   .custom-table.mobile-cards tbody tr:hover{background:var(--surface)}
   :root[data-theme="dark"] .custom-table.mobile-cards tbody tr{box-shadow:none}
 }
+
+/* ---- dialog accessibility: focused container should not draw an outline ---- */
+.custom-modal[tabindex="-1"]:focus,
+.custom-modal[tabindex="-1"]:focus-visible{outline:none}

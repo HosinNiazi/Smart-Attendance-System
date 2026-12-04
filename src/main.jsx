@@ -7,6 +7,7 @@ import './styles-home.css';
 import App from './App.jsx';
 import { AppErrorBoundary } from './components/shared.jsx';
 import { ConfirmProvider } from './components/confirm.jsx';
+import { DialogA11y } from './components/dialog-a11y.jsx';
 
 try {
   document.documentElement.dataset.theme =
@@ -22,6 +23,7 @@ createRoot(document.getElementById('root')).render(
     <AppErrorBoundary>
       <ConfirmProvider>
         <App />
+        <DialogA11y />
       </ConfirmProvider>
     </AppErrorBoundary>
   </StrictMode>,
