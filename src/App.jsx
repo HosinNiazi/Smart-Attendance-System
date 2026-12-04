@@ -1,30 +1,12 @@
-import React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Icon, Select } from "./components/shared.jsx";
-import {
-  AdminActivity,
-  AttendanceObjections,
-  Courses,
-  Dashboard,
-  FaceAttendance,
-  FingerprintAttendance,
-  LeaveRequests,
-  ManualAttendance,
-  Profile,
-  Registrations,
-  Reports,
-  Sessions,
-  Settings,
-  StudentPortal,
-  Students,
-  Support,
-  Teachers,
-  Tickets,
-} from "./components/pages.jsx";
-import { FaceEvents } from "./components/FaceEvents.jsx";
-import { VoiceAttendance } from "./voice/VoiceAttendance.jsx";
-import { Exams } from "./components/Exams.jsx";
-import { LiveClass, TrendAnalysis } from "./components/phase2.jsx";
 import { resolveSessionWindow } from "./sessions/attendanceWindow.js";
 import {
   exportAudioProfiles,
@@ -117,9 +99,62 @@ import {
 import { adaptBootstrap, toEnStatus } from "./api/adapter.js";
 import { HelpChat } from "./help/HelpChat.jsx";
 import { Landing } from "./components/Landing.jsx";
-import PlatformArea, { ImpersonationBanner } from "./components/Platform.jsx";
-import { Staff } from "./components/Staff.jsx";
 import { useConfirm } from "./components/confirm.jsx";
+
+// Heavy panel pages are split into their own chunks so the public landing and
+// login screens do not download the whole dashboard up front. `lazyNamed`
+// adapts the named exports used across the app to React.lazy's default shape.
+const lazyNamed = (load, name) =>
+  React.lazy(() => load().then((module) => ({ default: module[name] })));
+
+const loadPages = () => import("./components/pages.jsx");
+
+const AdminActivity = lazyNamed(loadPages, "AdminActivity");
+const AttendanceObjections = lazyNamed(loadPages, "AttendanceObjections");
+const Courses = lazyNamed(loadPages, "Courses");
+const Dashboard = lazyNamed(loadPages, "Dashboard");
+const FaceAttendance = lazyNamed(loadPages, "FaceAttendance");
+const FingerprintAttendance = lazyNamed(loadPages, "FingerprintAttendance");
+const LeaveRequests = lazyNamed(loadPages, "LeaveRequests");
+const ManualAttendance = lazyNamed(loadPages, "ManualAttendance");
+const Profile = lazyNamed(loadPages, "Profile");
+const Registrations = lazyNamed(loadPages, "Registrations");
+const Reports = lazyNamed(loadPages, "Reports");
+const Sessions = lazyNamed(loadPages, "Sessions");
+const Settings = lazyNamed(loadPages, "Settings");
+const StudentPortal = lazyNamed(loadPages, "StudentPortal");
+const Students = lazyNamed(loadPages, "Students");
+const Support = lazyNamed(loadPages, "Support");
+const Teachers = lazyNamed(loadPages, "Teachers");
+const Tickets = lazyNamed(loadPages, "Tickets");
+
+const loadPlatform = () => import("./components/Platform.jsx");
+const PlatformArea = React.lazy(loadPlatform);
+const ImpersonationBanner = lazyNamed(loadPlatform, "ImpersonationBanner");
+
+const loadPhase2 = () => import("./components/phase2.jsx");
+const LiveClass = lazyNamed(loadPhase2, "LiveClass");
+const TrendAnalysis = lazyNamed(loadPhase2, "TrendAnalysis");
+
+const Staff = lazyNamed(() => import("./components/Staff.jsx"), "Staff");
+const Exams = lazyNamed(() => import("./components/Exams.jsx"), "Exams");
+const FaceEvents = lazyNamed(
+  () => import("./components/FaceEvents.jsx"),
+  "FaceEvents",
+);
+const VoiceAttendance = lazyNamed(
+  () => import("./voice/VoiceAttendance.jsx"),
+  "VoiceAttendance",
+);
+
+function PageLoading() {
+  return (
+    <div className="page-loading" role="status" aria-live="polite">
+      <span className="page-loading-spinner" aria-hidden="true" />
+      <span>در حال بارگذاری…</span>
+    </div>
+  );
+}
 
 const navGroups = [
   {
@@ -3322,19 +3357,21 @@ export default function App() {
 
   if (platformMode)
     return (
-      <PlatformArea
-        theme={theme}
-        page={route.page}
-        onNavigate={(nextPage) => navigate("platform", nextPage)}
-        onToggleTheme={() =>
-          setTheme((current) => (current === "dark" ? "light" : "dark"))
-        }
-        onEnterFaculty={handleEnterFaculty}
-        onExitToSite={() => {
-          setLogin(true);
-          navigate("login");
-        }}
-      />
+      <Suspense fallback={<PageLoading />}>
+        <PlatformArea
+          theme={theme}
+          page={route.page}
+          onNavigate={(nextPage) => navigate("platform", nextPage)}
+          onToggleTheme={() =>
+            setTheme((current) => (current === "dark" ? "light" : "dark"))
+          }
+          onEnterFaculty={handleEnterFaculty}
+          onExitToSite={() => {
+            setLogin(true);
+            navigate("login");
+          }}
+        />
+      </Suspense>
     );
 
   if (login && showHome)
@@ -4078,8 +4115,9 @@ export default function App() {
 
   if (loginRole === "student") {
     return (
-      <StudentPortal
-        student={studentAccount}
+      <Suspense fallback={<PageLoading />}>
+        <StudentPortal
+          student={studentAccount}
         records={studentRecords}
         courses={courses}
         photo={profilePhoto}
@@ -4109,6 +4147,7 @@ export default function App() {
         sessions={studentSessions}
         onLoadTrend={fetchAttendanceTrend}
       />
+      </Suspense>
     );
   }
 
@@ -4402,6 +4441,7 @@ export default function App() {
           </div>
         </header>
         <div className="page-content">
+          <Suspense fallback={<PageLoading />}>
           {impersonation && (
             <ImpersonationBanner
               impersonation={impersonation}
@@ -4830,6 +4870,7 @@ export default function App() {
               onLoadCourses={fetchCourseAnalytics}
             />
           )}
+          </Suspense>
         </div>
         <footer className="main-footer main-footer-enhanced">
           <div className="main-footer-info">

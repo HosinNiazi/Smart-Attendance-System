@@ -58,4 +58,23 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep the framework in its own long-lived chunk so a page change only
+        // invalidates the app chunk, not React itself. face-api, xlsx and the
+        // WebAuthn helpers are already loaded dynamically and stay split.
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
+            return "react-vendor";
+          }
+          if (/[\\/]node_modules[\\/]bootstrap/.test(id)) {
+            return "bootstrap-vendor";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
 });

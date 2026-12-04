@@ -2206,3 +2206,9 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
 /* ---- dialog accessibility: focused container should not draw an outline ---- */
 .custom-modal[tabindex="-1"]:focus,
 .custom-modal[tabindex="-1"]:focus-visible{outline:none}
+
+/* ---- route chunk loading placeholder ---- */
+.page-loading{display:flex;align-items:center;justify-content:center;gap:12px;min-height:240px;padding:48px 16px;color:var(--muted);font-size:13px}
+.page-loading-spinner{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--brand,#4f6ef7);animation:page-loading-spin .7s linear infinite}
+@keyframes page-loading-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.page-loading-spinner{animation-duration:2.4s}}
