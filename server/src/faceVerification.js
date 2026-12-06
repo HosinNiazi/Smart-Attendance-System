@@ -252,10 +252,9 @@ export function evaluateFaceAttendance({
     decision: "accepted",
     distance,
     margin,
-    threshold:
-      verification.threshold != null && Number.isFinite(Number(verification.threshold))
-        ? Number(verification.threshold)
-        : effectiveMaxDistance,
+    // The accepted threshold is always the server policy; a client-supplied
+    // value is only noise an attacker could use to doctor the audit trail.
+    threshold: effectiveMaxDistance,
     minMargin: effectiveMinMargin,
     minFrames,
     liveness,

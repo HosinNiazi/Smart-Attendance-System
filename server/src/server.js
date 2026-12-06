@@ -1364,13 +1364,16 @@ app.post(
       );
     }
     const valid = await bcrypt.compare(password, user.password_hash);
-    if (lockedUntil && lockedUntil > new Date()) {
-      const seconds = Math.ceil((lockedUntil - new Date()) / 1000);
-      return res.status(423).json({
-        message: `حساب مدیر سامانه موقتاً قفل است. لطفاً ${Math.ceil(seconds / 60)} دقیقه دیگر تلاش کنید.`,
-      });
-    }
     if (!valid) {
+      // Only wrong passwords are blocked by an active lock. A correct password
+      // must still sign in, otherwise anyone could lock the real owner out by
+      // triggering five failed attempts.
+      if (lockedUntil && lockedUntil > new Date()) {
+        const seconds = Math.ceil((lockedUntil - new Date()) / 1000);
+        return res.status(423).json({
+          message: `حساب مدیر سامانه موقتاً قفل است. لطفاً ${Math.ceil(seconds / 60)} دقیقه دیگر تلاش کنید.`,
+        });
+      }
       const attempts = Number(user.failed_login_attempts || 0) + 1;
       await pool.query(
         `UPDATE users
@@ -1521,20 +1524,10 @@ app.post(
         .json({ message: "نام کاربری یا رمز عبور نادرست است." });
     }
 
-    // Lockout check: if account is locked, deny login
-    if (user.account_locked_until && user.account_locked_until > new Date()) {
-      const remainingMs = user.account_locked_until - new Date();
-      const remainingSec = Math.ceil(remainingMs / 1000);
-      return res
-        .status(423)
-        .json({
-          message:
-            remainingSec > 60
-              ? `حساب شما به دلیل تلاش‌های ناموفق موقت قفل شده است. لطفاً بعد از ${Math.ceil(remainingSec / 60)} دقیقه دوباره تلاش کنید.`
-              : `حساب شما به دلیل تلاش‌های ناموفق موقت قفل شده است. لطفاً بعد از ${remainingSec} ثانیه دوباره تلاش کنید.`,
-        });
-    }
-
+    // A correct password always wins over the lock. The lock exists to slow
+    // down guessed passwords, not to let an attacker deny the real owner
+    // access by submitting five wrong guesses on their account. Wrong passwords
+    // for a locked account are still rejected above (423) before any check.
     // Successful password: reset failed attempts. A completed login is only
     // recorded once the second factor (when enabled) is verified as well.
     await pool.query(
@@ -3337,6 +3330,19 @@ app.post(
 
 app.post(
   "/api/auth/change-password",
+  // A stolen session token must not turn into an unlimited oracle for guessing
+  // the current password. The counter is per account (not per IP) because the
+  // request is already authenticated, and successful changes do not count.
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) =>
+      req.user?.sub ? `user:${req.user.sub}` : "anonymous",
+    store: createPgRateLimitStore("change-password", 15 * 60_000),
+  }),
   validate(
     z.object({
       currentPassword: z.string().min(1).max(128),
@@ -5819,10 +5825,29 @@ app.put(
         .catch(() => {});
     }
 
-    // Phase 3+ (A): the browser cannot be taken on its word. When it sends the
-    // live descriptor, the server re-normalizes and re-scores it against the
-    // student's stored gallery and rejects forged or drifting claims.
-    if (faceVerification?.descriptor) {
+    // Phase 3+ (A): the browser cannot be taken on its word. Every face-based
+    // mark must include the live descriptor so the server can re-normalize and
+    // re-score it against the student's stored gallery. Without this, a client
+    // could simply claim distance=0 / liveness=blink and forge a biometric
+    // record, so a missing descriptor is now a hard rejection instead of a
+    // silent skip.
+    if (faceDecision.applicable) {
+      if (!faceVerification?.descriptor) {
+        await logFaceRejection("live_descriptor_missing", {
+          distance: faceVerification?.distance ?? null,
+          margin: faceVerification?.margin ?? null,
+          threshold: faceDecision.threshold ?? null,
+          liveness: faceDecision.liveness || null,
+          frameCount: faceDecision.frameCount ?? null,
+          deviceId: faceDecision.deviceId ?? null,
+          referenceId: faceDecision.referenceId ?? null,
+        });
+        return res.status(422).json({
+          message:
+            "شواهد تطبیق چهره ارسال نشده است. صفحه را تازه‌سازی کنید و دوباره تلاش کنید.",
+          reason: "live_descriptor_missing",
+        });
+      }
       const stored = await pool.query(
         `SELECT features FROM biometric_references
           WHERE student_id=$1 AND kind='face_image'
@@ -6518,16 +6543,10 @@ app.patch(
         "excused",
         "left_early",
       ]),
-      method: z
-        .enum([
-          "manual",
-          "face",
-          "voice",
-          "class_camera",
-          "system",
-          "fingerprint",
-        ])
-        .default("manual"),
+      // Biometric labels are only trustworthy when the PUT path verified a
+      // live descriptor against the stored gallery. A manual correction must
+      // not be able to dress itself up as a face/fingerprint/voice record.
+      method: z.enum(["manual", "system"]).default("manual"),
       reason: z.string().trim().max(500).optional().default(""),
     }),
   ),
