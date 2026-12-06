@@ -70,9 +70,16 @@ export async function verifyMfaLogin(challenge, code) {
 // Adapter consumed by the shared MFA settings card in the profile page.
 export const facultyMfaEndpoints = {
   status: () => api('/auth/mfa'),
-  setup: () => api('/auth/mfa/setup', { method: 'POST' }),
-  enable: (code) =>
-    api('/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+  setup: (password) =>
+    api('/auth/mfa/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  enable: (password, code) =>
+    api('/auth/mfa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
   disable: (password, code) =>
     api('/auth/mfa/disable', {
       method: 'POST',
@@ -574,11 +581,15 @@ export async function platformVerifyMfa(challenge, code) {
 }
 export const platformMfaEndpoints = {
   status: () => platformApi('/auth/mfa'),
-  setup: () => platformApi('/auth/mfa/setup', { method: 'POST' }),
-  enable: (code) =>
+  setup: (password) =>
+    platformApi('/auth/mfa/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  enable: (password, code) =>
     platformApi('/auth/mfa/enable', {
       method: 'POST',
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ password, code }),
     }),
   disable: (password, code) =>
     platformApi('/auth/mfa/disable', {

@@ -15,6 +15,7 @@ export default function MfaSettings({ endpoints }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [setup, setSetup] = useState(null);
+  const [setupPassword, setSetupPassword] = useState("");
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [regenOpen, setRegenOpen] = useState(false);
@@ -41,13 +42,18 @@ export default function MfaSettings({ endpoints }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function startSetup() {
+  async function startSetup(event) {
+    event.preventDefault();
     setError("");
     setNotice("");
     setRecoveryCodes([]);
+    if (!setupPassword) {
+      setError("برای شروع فعال‌سازی، رمز عبور حساب را وارد کنید.");
+      return;
+    }
     setBusy("setup");
     try {
-      const result = await endpoints.setup();
+      const result = await endpoints.setup(setupPassword);
       setSetup(result);
       setCode("");
     } catch (setupError) {
@@ -66,10 +72,11 @@ export default function MfaSettings({ endpoints }) {
     }
     setBusy("enable");
     try {
-      const result = await endpoints.enable(code.trim());
+      const result = await endpoints.enable(setupPassword, code.trim());
       setRecoveryCodes(Array.isArray(result?.recoveryCodes) ? result.recoveryCodes : []);
       setSetup(null);
       setCode("");
+      setSetupPassword("");
       setNotice("ورود دومرحله‌ای فعال شد. از این پس هنگام ورود کد تأیید خواسته می‌شود.");
       await refresh();
     } catch (enableError) {
@@ -210,23 +217,35 @@ export default function MfaSettings({ endpoints }) {
           )}
 
           {!enabled && !setup && (
-            <div style={{ marginTop: 8 }}>
+            <form style={{ marginTop: 8 }} onSubmit={startSetup}>
               {status?.setupPending && (
                 <p className="page-note">
                   یک فعال‌سازی نیمه‌کاره وجود دارد؛ با شروع دوباره، کلید قبلی
                   باطل می‌شود.
                 </p>
               )}
+              <label className="form-label" htmlFor="mfa-setup-password">
+                رمز عبور حساب
+              </label>
+              <input
+                id="mfa-setup-password"
+                className="form-control"
+                type="password"
+                value={setupPassword}
+                onChange={(event) => setSetupPassword(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
               <button
-                type="button"
+                type="submit"
                 className="btn btn-primary"
-                onClick={startSetup}
+                style={{ marginTop: 8 }}
                 disabled={busy === "setup"}
               >
                 <Icon name="bi-shield-lock" />{" "}
                 {busy === "setup" ? "در حال ساخت…" : "شروع فعال‌سازی"}
               </button>
-            </div>
+            </form>
           )}
 
           {setup && (
@@ -270,7 +289,22 @@ export default function MfaSettings({ endpoints }) {
                 </div>
               </div>
               <form onSubmit={confirmEnable}>
-                <label className="form-label" htmlFor="mfa-enable-code">
+                <label className="form-label" htmlFor="mfa-enable-password">
+                  رمز عبور حساب
+                </label>
+                <input
+                  id="mfa-enable-password"
+                  className="form-control"
+                  type="password"
+                  value={setupPassword}
+                  onChange={(event) => setSetupPassword(event.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+                <label
+                  className="form-label mt-3"
+                  htmlFor="mfa-enable-code"
+                >
                   کد ۶ رقمی برنامه
                 </label>
                 <input
@@ -299,6 +333,7 @@ export default function MfaSettings({ endpoints }) {
                     onClick={() => {
                       setSetup(null);
                       setCode("");
+                      setSetupPassword("");
                       setError("");
                     }}
                   >

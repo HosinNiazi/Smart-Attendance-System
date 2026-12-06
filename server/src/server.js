@@ -3466,6 +3466,21 @@ async function loadMfaUser(req, res) {
   return rows[0];
 }
 
+// Enrolling or turning on a second factor is a security-sensitive change. A
+// stolen bearer token alone must not be enough: the request also has to prove
+// knowledge of the account password.
+async function confirmMfaPassword(req, res, user) {
+  const ok = await bcrypt.compare(
+    String(req.body?.password || ""),
+    user.password_hash,
+  );
+  if (!ok) {
+    res.status(401).json({ message: "رمز عبور نادرست است." });
+    return false;
+  }
+  return true;
+}
+
 app.get(
   "/api/auth/mfa",
   asyncRoute(async (req, res) => {
@@ -3503,6 +3518,7 @@ app.post(
     legacyHeaders: false,
     store: createPgRateLimitStore("mfa-setup", 15 * 60_000),
   }),
+  validate(z.object({ password: z.string().min(1).max(128) })),
   asyncRoute(async (req, res) => {
     if (!canManageMfa(req))
       return res
@@ -3510,6 +3526,7 @@ app.post(
         .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
     const user = await loadMfaUser(req, res);
     if (!user) return undefined;
+    if (!(await confirmMfaPassword(req, res, user))) return undefined;
     if (user.mfa_enabled)
       return res.status(409).json({
         message:
@@ -3545,7 +3562,12 @@ app.post(
     legacyHeaders: false,
     store: createPgRateLimitStore("mfa-enable", 15 * 60_000),
   }),
-  validate(z.object({ code: z.string().trim().min(6).max(32) })),
+  validate(
+    z.object({
+      password: z.string().min(1).max(128),
+      code: z.string().trim().min(6).max(32),
+    }),
+  ),
   asyncRoute(async (req, res) => {
     if (!canManageMfa(req))
       return res
@@ -3553,6 +3575,7 @@ app.post(
         .json({ message: "ورود دومرحله‌ای فقط برای مدیران در دسترس است." });
     const user = await loadMfaUser(req, res);
     if (!user) return undefined;
+    if (!(await confirmMfaPassword(req, res, user))) return undefined;
     if (user.mfa_enabled)
       return res
         .status(409)
@@ -7185,6 +7208,17 @@ async function applyExcusedForLeave(client, leave, orgId, reviewerId) {
 
 app.post(
   "/api/leave-requests",
+  // Prevent one student from flooding the admin notification feed. The counter
+  // runs before multer so rejected requests never touch the filesystem.
+  rateLimit({
+    windowMs: 60 * 60_000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) =>
+      req.user?.sub ? `user:${req.user.sub}` : "anonymous",
+    store: createPgRateLimitStore("leave-create", 60 * 60_000),
+  }),
   uploadLeaveProof.single("proof"),
   validate(leaveSchema),
   asyncRoute(async (req, res) => {
@@ -7204,12 +7238,30 @@ app.post(
     let endDate = req.body.endDate || startDate;
     if (sessionId) {
       const { rows } = await pool.query(
-        `SELECT session_date AS "date" FROM class_sessions WHERE id=$1 AND organization_id=$2`,
+        `SELECT session_date AS "date", course_id AS "courseId"
+           FROM class_sessions WHERE id=$1 AND organization_id=$2`,
         [sessionId, req.user.org],
       );
       if (!rows[0]) {
         if (req.file) await fs.promises.unlink(req.file.path).catch(() => {});
         return res.status(404).json({ message: "جلسه یافت نشد." });
+      }
+      // A leave/towjeeh request belongs to a course the student actually takes.
+      // Otherwise it creates noise for admins and points at an unrelated class.
+      const { rows: membership } = await pool.query(
+        `SELECT 1 FROM course_students
+          WHERE course_id=$1 AND student_id=$2
+         UNION ALL
+         SELECT 1 FROM session_students
+          WHERE session_id=$3 AND student_id=$2
+         LIMIT 1`,
+        [rows[0].courseId, student.id, sessionId],
+      );
+      if (!membership[0]) {
+        if (req.file) await fs.promises.unlink(req.file.path).catch(() => {});
+        return res
+          .status(403)
+          .json({ message: "شما در درس این جلسه ثبت‌نام نکرده‌اید." });
       }
       const date = String(rows[0].date).slice(0, 10);
       startDate = date;
@@ -8012,6 +8064,21 @@ app.get(
       const student = await findStudentByUserId(req.user.sub, req.user.org);
       if (!student)
         return res.status(404).json({ message: "حساب دانشجویی پیدا نشد." });
+      // Session metadata is course data, not public data: a student may only
+      // open the live view of a session they are actually enrolled in.
+      const { rows: membership } = await pool.query(
+        `SELECT 1 FROM course_students
+          WHERE course_id=$1 AND student_id=$2
+         UNION ALL
+         SELECT 1 FROM session_students
+          WHERE session_id=$3 AND student_id=$2
+         LIMIT 1`,
+        [session.courseId, student.id, session.id],
+      );
+      if (!membership[0])
+        return res
+          .status(403)
+          .json({ message: "شما در درس این جلسه ثبت‌نام نکرده‌اید." });
       params.push(student.id);
       scope = ` AND ar.student_id=$2`;
     }
