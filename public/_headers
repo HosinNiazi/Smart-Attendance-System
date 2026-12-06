@@ -1,8 +1,13 @@
 # Security headers for the static frontend (Netlify / Cloudflare Pages style).
 # If the API lives on another origin, add that origin to connect-src.
+# For nginx/Apache, mirror these values from deploy/nginx-security-headers.conf.
+#
+# script-src has no 'unsafe-inline'. The only inline script left is the JSON-LD
+# data block, which is allowed by its SHA-256 hash. If that JSON ever changes,
+# recompute the hash with scripts/csp-jsonld-hash.mjs.
 
 /*
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; media-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-/QHU1r0DFM24+vhu1Ftd+oqySkC+wjo90RuEhnF5cGU='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; media-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

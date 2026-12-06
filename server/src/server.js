@@ -71,12 +71,24 @@ const isProduction = process.env.NODE_ENV === "production";
 // Display name of the account inside authenticator apps.
 const MFA_ISSUER = String(process.env.MFA_ISSUER || "Hozorban").trim() || "Hozorban";
 const MFA_CHALLENGE_TTL = "5m";
+
+// One root secret must not double as several unrelated keys. Each purpose gets
+// its own key, either from a dedicated environment variable or deterministically
+// derived from JWT_SECRET with a domain-separation label. This keeps existing
+// deployments working while preventing a token-signing key from being reused as
+// an upload signature or at-rest encryption key.
+function derivedKey(label, explicit) {
+  return crypto
+    .createHash("sha256")
+    .update(explicit ? String(explicit) : `hozorban-${label}:${jwtSecret}`)
+    .digest();
+}
 // The TOTP secret has to be readable at login; encrypt it with a key that only
-// this deployment (which has JWT_SECRET) can derive.
-const mfaSecretKey = crypto
-  .createHash("sha256")
-  .update(`hozorban-mfa:${jwtSecret}`)
-  .digest();
+// this deployment can derive. The label/derivation matches the previous
+// implementation, so already-enrolled secrets keep decrypting.
+const mfaSecretKey = derivedKey("mfa", process.env.MFA_ENCRYPTION_KEY);
+const uploadSigningKey = derivedKey("upload", process.env.UPLOAD_SIGNING_SECRET);
+const captchaSigningKey = derivedKey("captcha", process.env.CAPTCHA_SECRET);
 const appBaseUrl = (process.env.APP_BASE_URL || "http://localhost:5173").replace(
   /\/+$/,
   "",
@@ -191,11 +203,20 @@ fs.mkdirSync(studentPhotosDir, { recursive: true });
 // exactly one file and expires on its own.
 const PUBLIC_UPLOAD_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".pdf"]);
 const IMAGE_UPLOAD_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
-const UPLOAD_URL_TTL_SECONDS = 12 * 60 * 60;
+// Links are bearer-style and shareable, so keep them short-lived. The default is
+// one hour; deployments may tune it (capped at 12 hours) without touching code.
+const UPLOAD_URL_TTL_SECONDS = (() => {
+  const configured = Number(process.env.UPLOAD_URL_TTL_MINUTES);
+  const minutes =
+    Number.isFinite(configured) && configured > 0
+      ? Math.min(configured, 12 * 60)
+      : 60;
+  return Math.round(minutes * 60);
+})();
 
 function uploadSignature(relativePath, expires) {
   return crypto
-    .createHmac("sha256", jwtSecret)
+    .createHmac("sha256", uploadSigningKey)
     .update(`${relativePath}\n${expires}`)
     .digest("base64url");
 }
@@ -244,7 +265,7 @@ function toPersianDigits(value) {
 
 function captchaSignature(payload) {
   return crypto
-    .createHmac("sha256", jwtSecret)
+    .createHmac("sha256", captchaSigningKey)
     .update(`captcha\n${payload}`)
     .digest("base64url");
 }
@@ -1301,6 +1322,14 @@ const ticketRespondSchema = z.object({
 
 app.get(
   "/health",
+  // Public by design, so keep a cheap in-memory ceiling on it: the handler
+  // touches the database and must not become a free query amplifier.
+  rateLimit({
+    windowMs: 60_000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
   asyncRoute(async (_req, res) => {
     await pool.query("SELECT 1");
     res.json({ status: "ok" });
@@ -4697,7 +4726,9 @@ app.patch(
       phone: "phone",
       status: "status",
     };
-    const changes = Object.entries(req.body);
+    // Zod already strips unknown keys, but filter against the allow-list again
+    // so this query builder can never be extended by an unexpected field name.
+    const changes = Object.entries(req.body).filter(([key]) => fields[key]);
     if (!changes.length)
       return res.status(422).json({ message: "تغییری ارسال نشده است." });
     const values = [req.user.org, req.params.studentId];

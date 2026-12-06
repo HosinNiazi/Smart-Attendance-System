@@ -38,37 +38,8 @@
       name="twitter:description"
       content="ثبت حضور با چهره، صدا و اثر انگشت، مدیریت کلاس‌ها و گزارش‌های تحلیلی حضور و غیاب."
     />
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "حضوربان",
-        "alternateName": "Hozorban",
-        "applicationCategory": "BusinessApplication",
-        "operatingSystem": "Web",
-        "inLanguage": "fa-IR",
-        "description": "سامانهٔ هوشمند حضور و غیاب و مدیریت آموزشی با ثبت حضور از طریق چهره، صدا و اثر انگشت، همراه با پنل مدیر، استاد و دانشجو و گزارش‌های تحلیلی.",
-        "featureList": [
-          "تشخیص چهره",
-          "تشخیص صدا",
-          "اثر انگشت",
-          "دوربین کلاس و کلاس زنده",
-          "مرخصی و ثبت دستی",
-          "گزارش‌ها و تحلیل روند"
-        ]
-      }
-    </script>
-    <script>
-      // هم‌خوان‌سازی تم قبل از اولین رسم (بدون فلش تم)
-      try {
-        document.documentElement.dataset.theme =
-          JSON.parse(localStorage.getItem('smart-attendance:theme')) === 'dark'
-            ? 'dark'
-            : 'light';
-      } catch {
-        document.documentElement.dataset.theme = 'light';
-      }
-    </script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"حضوربان","alternateName":"Hozorban","applicationCategory":"BusinessApplication","operatingSystem":"Web","inLanguage":"fa-IR","description":"سامانهٔ هوشمند حضور و غیاب و مدیریت آموزشی با ثبت حضور از طریق چهره، صدا و اثر انگشت، همراه با پنل مدیر، استاد و دانشجو و گزارش‌های تحلیلی.","featureList":["تشخیص چهره","تشخیص صدا","اثر انگشت","دوربین کلاس و کلاس زنده","مرخصی و ثبت دستی","گزارش‌ها و تحلیل روند"]}</script>
+    <script src="/theme-init.js"></script>
     <link rel="preload" href="/fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin />
     <style>
       @font-face {

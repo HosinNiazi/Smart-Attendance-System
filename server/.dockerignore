@@ -1,0 +1,8 @@
+node_modules/
+uploads/
+tests/
+.env
+.env.*
+*.log
+# Stale local backup of server.js: never ship old, unsafe code in the image.
+src/server.before-migration-fix.js

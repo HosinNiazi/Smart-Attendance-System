@@ -2,10 +2,28 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
+const useSsl =
+  process.env.NODE_ENV === 'production' &&
+  !process.env.DATABASE_URL?.includes('localhost');
+// Verify the database certificate by default. Deployments that still use a
+// self-signed certificate must opt out explicitly with DATABASE_SSL_STRICT=false
+// (and are warned at startup), instead of silently accepting any certificate.
+const sslStrict = process.env.DATABASE_SSL_STRICT !== 'false';
+const sslCa = process.env.DATABASE_SSL_CA;
+
+if (useSsl && !sslStrict) {
+  console.warn(
+    '[security] DATABASE_SSL_STRICT=false: the database certificate is not verified; use only on a trusted network.',
+  );
+}
+
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL?.includes('localhost')
-    ? { rejectUnauthorized: false }
+  ssl: useSsl
+    ? {
+        rejectUnauthorized: sslStrict,
+        ...(sslCa ? { ca: sslCa } : {}),
+      }
     : false,
   max: 12,
   idleTimeoutMillis: 30_000,
