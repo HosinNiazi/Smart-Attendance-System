@@ -9,6 +9,20 @@ export const pool = new Pool({
     : false,
   max: 12,
   idleTimeoutMillis: 30_000,
+  // Detect half-open sockets after network drops or a laptop resuming from
+  // sleep instead of waiting for the next query to fail.
+  keepAlive: true,
+  // A dead host should fail the request quickly rather than hanging it.
+  connectionTimeoutMillis: 5_000,
+});
+
+// pg-pool emits `error` when it discards a client whose socket died (for
+// example after the machine wakes from sleep). Without a listener Node treats
+// that event as an uncaught exception and the whole API exits. The pool has
+// already removed the broken client, so logging is enough: the next query
+// opens a fresh connection.
+pool.on('error', (error) => {
+  console.error('Unexpected PostgreSQL pool error:', error.message);
 });
 
 export async function withTransaction(callback) {
@@ -19,7 +33,13 @@ export async function withTransaction(callback) {
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    // If the connection itself died, ROLLBACK fails too; the original error is
+    // the useful one, so it must not be replaced by the rollback failure.
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // The broken client was already discarded by the pool.
+    }
     throw error;
   } finally {
     client.release();
