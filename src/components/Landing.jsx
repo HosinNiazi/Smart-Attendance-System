@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Icon } from "./shared.jsx";
+import { PwaInstallButton } from "./PwaInstall.jsx";
 import {
   LandingComparison,
   LandingTestimonials,
@@ -131,6 +132,7 @@ export function Landing({
               <Icon name="bi-translate" />
               {copy.languageButton}
             </button>
+            <PwaInstallButton className="icon-button landing-theme" />
             <button
               type="button"
               className="icon-button landing-theme"

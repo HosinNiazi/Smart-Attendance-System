@@ -16,6 +16,13 @@
   Cross-Origin-Opener-Policy: same-origin
   X-XSS-Protection: 0
 
+# The manifest and service worker must be revalidated so an update can land
+# promptly; the app shell itself is kept fresh by the service worker.
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+
 # face-api loads model manifests and .bin weight files with fetch(). Serve them
 # as inline download-free responses with an explicit content type.
 /models/*

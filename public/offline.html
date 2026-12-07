@@ -3,10 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f5f7fb" />
+    <meta name="theme-color" content="#f5f7fb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1726" media="(prefers-color-scheme: dark)" />
     <meta name="robots" content="noindex" />
     <title>حضوربان | اتصال اینترنت برقرار نیست</title>
     <link rel="icon" type="image/png" href="/icons/favicon-32.png" />
+    <script src="/offline.js"></script>
     <style>
       :root { color-scheme: light; }
       * { box-sizing: border-box; }
@@ -79,6 +81,25 @@
         background: #f0a13a;
         box-shadow: 0 0 0 4px rgba(240, 161, 58, 0.16);
       }
+      .status.is-online .dot {
+        background: #2bb881;
+        box-shadow: 0 0 0 4px rgba(43, 184, 129, 0.16);
+      }
+      :root[data-theme="dark"] { color-scheme: dark; }
+      :root[data-theme="dark"] body {
+        background:
+          radial-gradient(circle at 85% 10%, rgba(83, 109, 254, 0.24), transparent 45%),
+          radial-gradient(circle at 10% 90%, rgba(57, 77, 216, 0.2), transparent 45%),
+          #0c1421;
+        color: #e6edf7;
+      }
+      :root[data-theme="dark"] .card {
+        background: rgba(20, 30, 44, 0.9);
+        border-color: rgba(148, 163, 184, 0.18);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.36);
+      }
+      :root[data-theme="dark"] p,
+      :root[data-theme="dark"] .status { color: #a7b3c5; }
       @media (prefers-reduced-motion: reduce) {
         button, button:hover, button:active { transition: none; transform: none; }
       }
@@ -96,10 +117,14 @@
       <h1>اتصال اینترنت برقرار نیست</h1>
       <p>
         صفحه‌هایی که قبلاً باز کرده‌اید همچنان در دسترس هستند. برای دریافت اطلاعات
-        تازه، اتصال خود را بررسی کنید و دوباره تلاش کنید.
+        تازه، اتصال خود را بررسی کنید و دوباره تلاش کنید. اگر حضوربان را روی
+        ویندوز نصب کرده‌اید، می‌توانید آن را از منوی شروع هم باز کنید.
       </p>
-      <button type="button" onclick="window.location.reload()">تلاش دوباره</button>
-      <div class="status"><span class="dot"></span> حالت آفلاین حضوربان</div>
+      <button type="button" id="retry-offline">تلاش دوباره</button>
+      <div class="status" id="offline-status" role="status" aria-live="polite">
+        <span class="dot"></span>
+        <span id="offline-status-text">حالت آفلاین حضوربان</span>
+      </div>
     </main>
   </body>
 </html>

@@ -2212,3 +2212,22 @@ html[lang="en"] body,html[lang="en"] button,html[lang="en"] input,html[lang="en"
 .page-loading-spinner{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--brand,#4f6ef7);animation:page-loading-spin .7s linear infinite}
 @keyframes page-loading-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.page-loading-spinner{animation-duration:2.4s}}
+
+/* ---- Windows PWA install guide ---- */
+.login-install-toggle{left:68px}
+.pwa-install-modal{max-width:560px}
+.pwa-install-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.pwa-install-step{padding:13px 14px;border:1px solid var(--line);border-radius:13px;background:color-mix(in srgb,var(--primary) 4%,var(--surface))}
+.pwa-install-browser{display:inline-flex;align-items:center;gap:6px;color:var(--primary);font-size:11.5px;font-weight:700}
+.pwa-install-browser:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pwa-install-step ol{margin:9px 0 0;padding-inline-start:18px;color:var(--muted);font-size:11.5px;line-height:1.95}
+.pwa-install-step li+li{margin-top:5px}
+.pwa-install-callout{display:flex;align-items:flex-start;gap:7px;margin:0 0 6px;color:var(--muted);font-size:11px;line-height:1.9}
+.pwa-install-callout i{color:var(--primary);font-size:14px;flex-shrink:0;margin-top:2px}
+:root[data-theme="dark"] .pwa-install-step{background:#182437;border-color:#2b3a50}
+:root[data-theme="dark"] .pwa-install-browser{color:#9db1ff}
+:root[data-theme="dark"] .pwa-install-callout i{color:#9db1ff}
+@media(max-width:700px){
+  .pwa-install-steps{grid-template-columns:1fr}
+  .login-install-toggle{left:62px}
+}

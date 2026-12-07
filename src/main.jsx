@@ -43,8 +43,10 @@ requestAnimationFrame(() => {
 // PWA: فقط در بیلد تولیدی ثبت می‌شود تا کش سرویس‌ورکر با HMR تداخل نداشته باشد.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // اگر ثبت ناموفق باشد، سامانه به‌صورت معمولی کار می‌کند.
-    });
+    navigator.serviceWorker
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .catch(() => {
+        // اگر ثبت ناموفق باشد، سامانه به‌صورت معمولی کار می‌کند.
+      });
   });
 }

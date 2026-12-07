@@ -11,6 +11,7 @@ import {
 import { StudentExams } from "./StudentExams.jsx";
 import { HelpChat } from "../help/HelpChat.jsx";
 import MfaSettings from "./MfaSettings.jsx";
+import { PwaInstallButton } from "./PwaInstall.jsx";
 import { facultyMfaEndpoints } from "../api/client.js";
 import {
   CLASSROOM_SCAN_INTERVAL_MS,
@@ -4738,6 +4739,7 @@ export function StudentPortal({
               </div>
             )}
           </div>
+          <PwaInstallButton />
           <button
             className="icon-button student-theme-toggle"
             type="button"

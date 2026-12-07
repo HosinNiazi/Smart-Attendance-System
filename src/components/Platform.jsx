@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { EmptyState, Icon, Select, SkeletonTable, StatCard, TablePager } from "./shared.jsx";
 import MfaSettings from "./MfaSettings.jsx";
+import { PwaInstallButton } from "./PwaInstall.jsx";
 import {
   archivePlatformFaculty,
   clearPlatformSession,
@@ -1143,6 +1144,7 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
   if (!token || !sessionUser) {
     return (
       <div className="platform-login-screen">
+        <PwaInstallButton className="icon-button login-theme-toggle login-install-toggle" />
         <button
           className="icon-button theme-toggle login-theme-toggle"
           type="button"
@@ -1289,6 +1291,7 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
   if (passwordRequired) {
     return (
       <div className="platform-login-screen">
+        <PwaInstallButton className="icon-button login-theme-toggle login-install-toggle" />
         <button
           className="icon-button theme-toggle login-theme-toggle"
           type="button"
@@ -1464,6 +1467,7 @@ export default function PlatformArea({ theme, onToggleTheme, onEnterFaculty, onE
             <span className={`status-badge ${PLATFORM_LEVEL_TONES[level] || "neutral"}`}>
               {PLATFORM_LEVEL_LABELS[level] || level}
             </span>
+            <PwaInstallButton />
             <button
               className="icon-button theme-toggle"
               type="button"

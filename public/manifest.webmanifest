@@ -4,13 +4,18 @@
   "description": "سامانهٔ هوشمند حضور و غیاب و مدیریت آموزشی با ثبت حضور از طریق چهره، صدا و اثر انگشت.",
   "lang": "fa",
   "dir": "rtl",
+  "id": "/",
   "start_url": "/#/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "display_override": ["standalone"],
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  },
   "background_color": "#f5f7fb",
   "theme_color": "#4361ee",
   "categories": ["education", "productivity"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/icons/icon-192.png",

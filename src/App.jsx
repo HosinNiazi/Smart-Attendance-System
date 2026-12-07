@@ -99,6 +99,7 @@ import {
 import { adaptBootstrap, toEnStatus } from "./api/adapter.js";
 import { HelpChat } from "./help/HelpChat.jsx";
 import { Landing } from "./components/Landing.jsx";
+import { PwaInstallButton } from "./components/PwaInstall.jsx";
 import { useConfirm } from "./components/confirm.jsx";
 
 // Heavy panel pages are split into their own chunks so the public landing and
@@ -3580,6 +3581,7 @@ export default function App() {
             }}
           />
         )}
+        <PwaInstallButton className="icon-button login-theme-toggle login-install-toggle" />
         <button
           className="icon-button theme-toggle login-theme-toggle"
           type="button"
@@ -4406,6 +4408,7 @@ export default function App() {
                 </div>
               )}
             </div>
+            <PwaInstallButton />
             <button
               className="icon-button theme-toggle"
               type="button"
