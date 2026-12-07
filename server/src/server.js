@@ -52,6 +52,7 @@ import {
   validateFaceEnrollment,
   verifyDescriptorClaim,
 } from "./faceVerification.js";
+import { computeFaceDescriptorFromFile } from "./faceDescriptor.js";
 import multer from "multer";
 import path from "node:path";
 import fs from "node:fs";
@@ -5051,23 +5052,10 @@ app.post(
 );
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Multipart fields arrive as strings; a broken descriptor is treated as a
-// missing one only when the field is absent entirely.
-function readFaceEnrollmentFields(body) {
-  const parse = (value) => {
-    if (value == null || value === "") return null;
-    if (typeof value === "object") return value;
-    try {
-      return JSON.parse(value);
-    } catch {
-      return undefined;
-    }
-  };
-  return {
-    descriptor: parse(body?.descriptor),
-    quality: parse(body?.quality),
-    mode: body?.mode === "replace" ? "replace" : "append",
-  };
+// Multipart fields arrive as strings; mode selects whether a new photo joins
+// the existing gallery or replaces it.
+function readEnrollmentMode(body) {
+  return body?.mode === "replace" ? "replace" : "append";
 }
 
 async function addStudentFacePhoto(
@@ -5165,30 +5153,39 @@ async function addStudentFacePhoto(
   }
 }
 
-// Shared by both upload routes. Returns null when enrollment metadata is
-// absent (legacy avatar upload) or an error object when it is unusable.
-function resolveEnrollment(body) {
-  const fields = readFaceEnrollmentFields(body);
-  if (fields.descriptor === undefined || fields.quality === undefined) {
+// Shared by both upload routes. The reference descriptor is computed from the
+// uploaded image on the server; a client-supplied descriptor is ignored.
+async function resolveEnrollment(file) {
+  let computed;
+  try {
+    computed = await computeFaceDescriptorFromFile(file.path);
+  } catch (error) {
+    await fs.promises.unlink(file.path).catch(() => {});
+    throw Object.assign(
+      new Error("موتور تشخیص چهره در سرور آماده نیست؛ کمی بعد دوباره تلاش کنید."),
+      { status: 503, cause: error },
+    );
+  }
+  if (!computed.ok) {
     return {
       error: {
         status: 422,
-        message:
-          "اطلاعات چهره در درخواست معتبر نیست. صفحه را تازه‌سازی کنید و دوباره تلاش کنید.",
+        message: computed.message,
+        reason: computed.reason,
       },
     };
   }
-  if (fields.descriptor === null) {
-    return { fields, enrollment: null };
-  }
-  const enrollment = validateFaceEnrollment(fields);
+  const enrollment = validateFaceEnrollment(computed);
   if (!enrollment.ok) {
     return {
-      fields,
-      error: { status: 422, message: enrollment.message, reason: enrollment.reason },
+      error: {
+        status: 422,
+        message: enrollment.message,
+        reason: enrollment.reason,
+      },
     };
   }
-  return { fields, enrollment };
+  return { enrollment };
 }
 
 app.post(
@@ -5214,7 +5211,8 @@ app.post(
         .json({ message: "این دانشجو در درس‌های شما ثبت نشده است." });
     }
 
-    const { fields, enrollment, error } = resolveEnrollment(req.body);
+    const mode = readEnrollmentMode(req.body);
+    const { enrollment, error } = await resolveEnrollment(req.file);
     if (error) {
       await fs.promises.unlink(req.file.path).catch(() => {});
       return res
@@ -5229,7 +5227,7 @@ app.post(
       {
         descriptor: enrollment?.descriptor ?? null,
         quality: enrollment?.quality ?? null,
-        mode: fields.mode,
+        mode,
       },
     );
 
@@ -5276,7 +5274,7 @@ app.post(
     // عکس پروفایل خود دانشجو؛ همین عکس مرجع تشخیص چهره هم هست.
     // For the student's own avatar we replace the gallery so the avatar and the
     // reference stay identical, matching the previous behaviour.
-    const { enrollment, error } = resolveEnrollment(req.body);
+    const { enrollment, error } = await resolveEnrollment(req.file);
     if (error) {
       await fs.promises.unlink(req.file.path).catch(() => {});
       return res

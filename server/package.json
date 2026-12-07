@@ -7,11 +7,14 @@
     "start": "node src/server.js",
     "migrate": "node src/migrate.js",
     "seed": "node src/seed.js",
-    "test": "node --test tests/examGrading.test.mjs tests/platformAccess.test.mjs tests/permissions.test.mjs tests/faceVerification.test.mjs tests/faceTracking.test.mjs tests/faceMatching.test.mjs tests/mfa.test.mjs",
+    "test": "node --test tests/examGrading.test.mjs tests/platformAccess.test.mjs tests/permissions.test.mjs tests/faceVerification.test.mjs tests/faceTracking.test.mjs tests/faceMatching.test.mjs tests/faceDescriptor.test.mjs tests/mfa.test.mjs",
     "test:platform": "node tests/platform.e2e.mjs"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.1.0",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@vladmandic/face-api": "^1.7.15",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
@@ -23,6 +26,7 @@
     "nodemailer": "^10.5.0",
     "pg": "^8.13.1",
     "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   }
 }
