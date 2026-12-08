@@ -1574,14 +1574,16 @@ export default function App() {
     sessionKey = sessionId,
     reason = "",
     verification = null,
+    snapshot = null,
   }) {
     const session = sessionHistory[sessionKey];
     const dbSessionId = session?.databaseId;
     const dbStudentId = studentDatabaseId(frontendStudentId);
     if (!dbSessionId || !dbStudentId) {
       notify("برای ثبت در دیتابیس ابتدا جلسه را از تقویم ایجاد کنید.");
-      return Promise.resolve(false);
+      return Promise.resolve({ ok: false, reason: "no_session" });
     }
+    const isFaceMethod = method === "face" || method === "class_camera";
     return upsertAttendance({
       sessionId: dbSessionId,
       studentId: dbStudentId,
@@ -1589,25 +1591,33 @@ export default function App() {
       method,
       reason,
       ...(verification ? { faceVerification: verification } : {}),
+      ...(snapshot ? { snapshot } : {}),
     })
       .then(() => {
         // For face recognition, sync without full reload to avoid blocking the scan loop
         if (method === "face") {
           const updated = attendanceRef.current.map((record) =>
-            record.id === studentId
-              ? { ...record, status: toEnStatus(status), method }
+            record.sessionId === sessionKey &&
+            String(record.id ?? record.studentId) === String(frontendStudentId)
+              ? { ...record, status, method }
               : record,
           );
           attendanceRef.current = updated;
           setAttendance(updated);
         }
+        return { ok: true };
       })
       .catch((error) => {
-        notify(error.message || "ذخیرهٔ حضور در دیتابیس انجام نشد.");
-        // Option C: a teacher-confirmed mark that the server rejected (the
-        // live descriptor did not match the chosen student's gallery) must not
-        // stay "حاضر" locally — revert to the status before the mark.
-        if (verification?.liveness === "teacher_confirm") {
+        // Snapshot marks are reported by the face screen after it awaits the
+        // server decision, so avoid a duplicate toast here.
+        if (!snapshot) {
+          notify(error.message || "ذخیرهٔ حضور در دیتابیس انجام نشد.");
+        }
+        // Any biometric mark the server rejected (a forged/replayed claim, a
+        // snapshot that did not match, or a teacher-confirmed pick that turned
+        // out wrong) must not stay "حاضر" locally — revert to the status before
+        // the mark. Manual marks keep the previous behaviour.
+        if (isFaceMethod) {
           const record = attendanceRef.current.find(
             (item) =>
               item.sessionId === sessionKey &&
@@ -1629,7 +1639,11 @@ export default function App() {
             setAttendance(reverted);
           }
         }
-        return false;
+        return {
+          ok: false,
+          reason: error.reason || "server",
+          message: error.message,
+        };
       });
   }
 
@@ -2484,7 +2498,7 @@ export default function App() {
   function markFaceAttendance(
     studentId,
     status,
-    { silent = false, method = "manual", verification = null } = {},
+    { silent = false, method = "manual", verification = null, snapshot = null } = {},
   ) {
     const student = students.find(
       (item) => String(item.id) === String(studentId),
@@ -2629,13 +2643,16 @@ export default function App() {
         ],
       },
     }));
-    if (!silent) notify(`${student.name}: ${finalStatus} ثبت شد.`);
-    persistAttendance({
+    // When a server-verified snapshot is attached, the success toast is shown by
+    // the face screen only after the API confirms it (see FaceAttendance).
+    if (!silent && !snapshot) notify(`${student.name}: ${finalStatus} ثبت شد.`);
+    const persistence = persistAttendance({
       frontendStudentId: student.id,
       status: finalStatus,
       method,
       sessionKey: sessionId,
       verification,
+      snapshot,
       reason:
         method === "voice"
           ? "ثبت با تشخیص صدا"
@@ -2645,7 +2662,13 @@ export default function App() {
               ? "ثبت با تشخیص چهره"
               : "ثبت دستی",
     });
-    return { saved: true, status: finalStatus, studentName: student.name, time };
+    return {
+      saved: true,
+      status: finalStatus,
+      studentName: student.name,
+      time,
+      persistence,
+    };
   }
 
   async function createTodaySessionForCourse() {

@@ -34,7 +34,12 @@ export async function api(path, options = {}) {
   }
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(payload?.message || 'ارتباط با سرور ناموفق بود.');
+  if (!response.ok) {
+    const error = new Error(payload?.message || 'ارتباط با سرور ناموفق بود.');
+    if (payload?.reason) error.reason = payload.reason;
+    if (payload?.code) error.code = payload.code;
+    throw error;
+  }
   return payload;
 }
 

@@ -139,6 +139,38 @@ export function validateFaceEnrollment({ descriptor, quality }) {
   };
 }
 
+// Resolves the faculty-level matching policy shared by the attendance route
+// and the pure evaluator below. Missing/legacy setting rows fall back to the
+// documented defaults so the two sides never disagree.
+export function resolveFacePolicy(
+  settings,
+  {
+    maxDistance = DEFAULT_FACE_MAX_DISTANCE,
+    minMargin = DEFAULT_FACE_MIN_MARGIN,
+    minFrames = 3,
+  } = {},
+) {
+  const policyDistance = Number(settings?.faceMatchDistance);
+  const policyMargin = Number(settings?.faceMatchMargin);
+  const policyFrames = Number(settings?.faceMinFrames);
+  return {
+    enabled: settings?.faceRecognitionEnabled !== false,
+    maxDistance:
+      Number.isFinite(policyDistance) && policyDistance > 0
+        ? policyDistance
+        : maxDistance,
+    minMargin:
+      Number.isFinite(policyMargin) && policyMargin >= 0
+        ? policyMargin
+        : minMargin,
+    minFrames:
+      Number.isInteger(policyFrames) && policyFrames >= 1
+        ? policyFrames
+        : minFrames,
+    livenessRequired: settings?.faceLivenessRequired !== false,
+  };
+}
+
 // Rules applied when attendance is saved with method "face" / "class_camera".
 // Returns a decision object instead of throwing so the route can store a
 // rejected event before responding with an error.
@@ -164,20 +196,11 @@ export function evaluateFaceAttendance({
 
   // Faculty-level policy. Values arrive as numeric columns from PostgreSQL, so
   // coerce once and fall back to the defaults for missing/legacy rows.
-  const policyDistance = Number(settings?.faceMatchDistance);
-  const policyMargin = Number(settings?.faceMatchMargin);
-  const policyFrames = Number(settings?.faceMinFrames);
-  const effectiveMaxDistance =
-    Number.isFinite(policyDistance) && policyDistance > 0
-      ? policyDistance
-      : maxDistance;
-  const effectiveMinMargin =
-    Number.isFinite(policyMargin) && policyMargin >= 0
-      ? policyMargin
-      : minMargin;
-  const minFrames =
-    Number.isInteger(policyFrames) && policyFrames >= 1 ? policyFrames : 3;
-  const livenessRequired = settings?.faceLivenessRequired !== false;
+  const policy = resolveFacePolicy(settings, { maxDistance, minMargin });
+  const effectiveMaxDistance = policy.maxDistance;
+  const effectiveMinMargin = policy.minMargin;
+  const minFrames = policy.minFrames;
+  const livenessRequired = policy.livenessRequired;
 
   if (!verification || typeof verification !== "object") {
     return {

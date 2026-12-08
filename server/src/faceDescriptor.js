@@ -186,9 +186,7 @@ async function decodeImage(buffer) {
   };
 }
 
-// Returns { ok, descriptor, quality, featureVersion, descriptorModel } or
-// { ok:false, reason, message } when the photo cannot be used as a reference.
-export async function computeFaceDescriptor(buffer) {
+async function detectFaceResults(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return {
       ok: false,
@@ -222,10 +220,39 @@ export async function computeFaceDescriptor(buffer) {
       )
       .withFaceLandmarks(true)
       .withFaceDescriptors();
-    return summarizeDetections(results, decoded.scale);
+    return { ok: true, results, scale: decoded.scale };
   } finally {
     tensor.dispose();
   }
+}
+
+// Returns { ok, descriptor, quality, featureVersion, descriptorModel } or
+// { ok:false, reason, message } when the photo cannot be used as a reference.
+export async function computeFaceDescriptor(buffer) {
+  const detection = await detectFaceResults(buffer);
+  if (!detection.ok) return detection;
+  return summarizeDetections(detection.results, detection.scale);
+}
+
+// Attendance snapshots may legitimately contain several faces (classroom
+// camera), so this variant returns every usable descriptor instead of
+// rejecting multi-face frames.
+export async function computeFaceDescriptors(buffer) {
+  const detection = await detectFaceResults(buffer);
+  if (!detection.ok) return detection;
+
+  const faces = [];
+  for (const result of detection.results) {
+    const descriptor = normalizeDescriptor(
+      Array.from(result?.descriptor || []),
+    );
+    if (!descriptor) continue;
+    faces.push({
+      descriptor,
+      score: round4(result?.detection?.score ?? 0),
+    });
+  }
+  return { ok: true, faces };
 }
 
 // Reads the uploaded file from disk and derives its descriptor. The route keeps

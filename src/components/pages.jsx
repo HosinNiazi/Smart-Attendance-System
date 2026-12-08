@@ -1506,6 +1506,46 @@ export function FaceAttendance({
   const lastUnknownNoticeRef = React.useRef(0);
   const recognitionStreakRef = React.useRef(new Map());
   const livenessRef = React.useRef(new Map());
+
+  // Phase 2: one small JPEG of the current video frame. It is sent with a face
+  // mark so the server can re-derive the descriptor and confirm identity. The
+  // frame is drawn unmirrored (CSS may mirror the preview) so it stays in the
+  // same orientation as the enrollment photos. The longest side is kept near
+  // 1280px because heavy downscaling shifts descriptors and would erode the
+  // matching margin; if the encoded frame is too large we step down. Returns
+  // null when the video is not ready or the canvas is unavailable.
+  function captureVideoSnapshot() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    const longest = Math.max(video.videoWidth, video.videoHeight);
+    const maxDataUrlLength = 520_000;
+    let lastDataUrl = null;
+    for (const target of [1280, 960, 720]) {
+      const scale = Math.min(1, target / longest);
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      try {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        lastDataUrl = canvas.toDataURL("image/jpeg", 0.6);
+      } catch {
+        return null;
+      }
+      if (
+        typeof lastDataUrl === "string" &&
+        lastDataUrl.startsWith("data:image/jpeg") &&
+        lastDataUrl.length <= maxDataUrlLength
+      ) {
+        return lastDataUrl;
+      }
+    }
+    return typeof lastDataUrl === "string" &&
+      lastDataUrl.startsWith("data:image/jpeg")
+      ? lastDataUrl
+      : null;
+  }
   // Phase 3: centroid-based matching. Built once per descriptor refresh so the
   // per-frame cost stays O(students) instead of O(faces × references).
   const matcherData = React.useMemo(
@@ -1882,12 +1922,14 @@ export function FaceAttendance({
             ) {
               const noticeKey = `${sessionId}:${student.id}`;
               if (!notifiedSessionRef.current.has(noticeKey)) {
+                const snapshot = captureVideoSnapshot();
                 const markResult = markAttendanceRef.current(
                   student.id,
                   PRESENT_STATUS,
                   {
                     silent: !classroomMode,
                     method: classroomMode ? "class_camera" : "face",
+                    snapshot: snapshot || null,
                     verification: {
                       distance: Number(nearest.toFixed(4)),
                       margin: Number.isFinite(second)
@@ -1917,7 +1959,34 @@ export function FaceAttendance({
                   "storage",
                 ].includes(markResult?.reason);
                 if (!retryable) notifiedSessionRef.current.add(noticeKey);
-                if (saved) {
+
+                // The server may still reject a snapshot-based mark. Show the
+                // success only after it confirms; on rejection allow a retry.
+                const showRejection = (reason, message) => {
+                  // Allow another attempt, but leave a short cooldown so a
+                  // persistently unmatched face cannot hammer the API.
+                  window.setTimeout(
+                    () => notifiedSessionRef.current.delete(noticeKey),
+                    4000,
+                  );
+                  const blocked = attendanceBlockMessage(reason, {
+                    name: student.name,
+                    windowInfo: sessionWindow,
+                  });
+                  const detail = message || blocked.detail;
+                  recognitionNoticeRef.current?.(
+                    `${student.name}: ${blocked.title} — ${detail}`,
+                  );
+                  if (!classroomMode) {
+                    setAttendancePopup({
+                      name: student.name,
+                      status: blocked.title,
+                      time: detail,
+                      tone: blocked.tone,
+                    });
+                  }
+                };
+                const showSuccess = () => {
                   tone = "recognized";
                   label = `${student.name} · ثبت شد`;
                   playSuccess();
@@ -1935,6 +2004,25 @@ export function FaceAttendance({
                       time: markResult.time || "",
                       tone: "success",
                     });
+                  }
+                };
+
+                if (saved) {
+                  tone = "recognized";
+                  label = `${student.name} · ثبت شد`;
+                  if (markResult?.persistence) {
+                    markResult.persistence
+                      .then((result) => {
+                        if (cancelled) return;
+                        if (result?.ok === false)
+                          showRejection(result.reason, result.message);
+                        else showSuccess();
+                      })
+                      .catch(() => {
+                        if (!cancelled) showRejection("server");
+                      });
+                  } else {
+                    showSuccess();
                   }
                 } else {
                   const blocked = attendanceBlockMessage(markResult?.reason, {
@@ -2219,9 +2307,11 @@ export function FaceAttendance({
     }
     setManualBusy(true);
     try {
-      const saved = markAttendanceRef.current(student.id, PRESENT_STATUS, {
+      const snapshot = captureVideoSnapshot();
+      const marked = markAttendanceRef.current(student.id, PRESENT_STATUS, {
         silent: false,
         method: "face",
+        snapshot: snapshot || null,
         verification: {
           distance: Number(own.distance.toFixed(4)),
           threshold: faceMaxDistance,
@@ -2231,13 +2321,31 @@ export function FaceAttendance({
           descriptor,
         },
       });
-      if (saved) {
-        setLastRecognized({ studentId: student.id, name: student.name });
-        recognitionNoticeRef.current?.(
-          `حضور ${student.name} با تأیید استاد ثبت شد.`,
-        );
-        setManualConfirm(null);
+      if (!marked?.saved) {
+        const blocked = attendanceBlockMessage(marked?.reason, {
+          name: student.name,
+          windowInfo: sessionWindow,
+        });
+        setRecognitionMessage(`${student.name}: ${blocked.title} — ${blocked.detail}`);
+        return;
       }
+      // Wait for the server's decision before declaring success; a rejected
+      // snapshot reverts the local mark and the dialog stays open for retry.
+      if (marked.persistence) {
+        const result = await marked.persistence;
+        if (result?.ok === false) {
+          setRecognitionMessage(
+            result.message ||
+              "تأیید سمت سرور انجام نشد؛ دوباره مقابل دوربین قرار بگیرید.",
+          );
+          return;
+        }
+      }
+      setLastRecognized({ studentId: student.id, name: student.name });
+      recognitionNoticeRef.current?.(
+        `حضور ${student.name} با تأیید استاد ثبت شد.`,
+      );
+      setManualConfirm(null);
     } finally {
       setManualBusy(false);
     }

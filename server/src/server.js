@@ -52,7 +52,15 @@ import {
   validateFaceEnrollment,
   verifyDescriptorClaim,
 } from "./faceVerification.js";
-import { computeFaceDescriptorFromFile } from "./faceDescriptor.js";
+import {
+  computeFaceDescriptorFromFile,
+  computeFaceDescriptors,
+} from "./faceDescriptor.js";
+import {
+  MAX_SNAPSHOT_BYTES,
+  evaluateSnapshotMatch,
+  parseSnapshotDataUrl,
+} from "./faceSnapshot.js";
 import multer from "multer";
 import path from "node:path";
 import fs from "node:fs";
@@ -1282,6 +1290,11 @@ const attendanceUpsertSchema = z.object({
   status: attendanceStatusSchema,
   method: attendanceMethodSchema,
   reason: z.string().trim().max(500).optional().default(""),
+  // Phase 2: one JPEG snapshot of the matching moment. It is verified on the
+  // server and discarded; only the resulting distance/audit event is kept.
+  // The string cap is looser than the byte cap because base64 adds overhead;
+  // parseSnapshotDataUrl enforces the real limit after decoding.
+  snapshot: z.string().max(MAX_SNAPSHOT_BYTES * 2).optional(),
   faceVerification: z
     .object({
       distance: z.number().finite().min(0).max(2),
@@ -5746,8 +5759,15 @@ app.put(
   authorize("admin", "teacher"),
   validate(attendanceUpsertSchema),
   asyncRoute(async (req, res) => {
-    const { sessionId, studentId, status, method, reason, faceVerification } =
-      req.body;
+    const {
+      sessionId,
+      studentId,
+      status,
+      method,
+      reason,
+      faceVerification,
+      snapshot,
+    } = req.body;
 
     // Automatic biometrics may only write while the class is actually running.
     // Manual corrections keep the old behaviour. Times are compared in Iran
@@ -5798,21 +5818,23 @@ app.put(
     }
 
     // Face attendance is only accepted when the client supplies a plausible
-    // verification payload and the faculty has the feature enabled.
+    // verification payload and the faculty has the feature enabled. The policy
+    // row is read once and reused by the snapshot verification below.
+    const faceSettings = (
+      await pool.query(
+        `SELECT face_recognition_enabled AS "faceRecognitionEnabled",
+                face_match_distance AS "faceMatchDistance",
+                face_match_margin AS "faceMatchMargin",
+                face_min_frames AS "faceMinFrames",
+                face_liveness_required AS "faceLivenessRequired"
+           FROM organization_settings WHERE organization_id=$1`,
+        [req.user.org],
+      )
+    ).rows[0];
     const faceDecision = evaluateFaceAttendance({
       method,
       verification: faceVerification,
-      settings: (
-        await pool.query(
-          `SELECT face_recognition_enabled AS "faceRecognitionEnabled",
-                  face_match_distance AS "faceMatchDistance",
-                  face_match_margin AS "faceMatchMargin",
-                  face_min_frames AS "faceMinFrames",
-                  face_liveness_required AS "faceLivenessRequired"
-             FROM organization_settings WHERE organization_id=$1`,
-          [req.user.org],
-        )
-      ).rows[0],
+      settings: faceSettings,
       maxDistance: DEFAULT_FACE_MAX_DISTANCE,
       minMargin: DEFAULT_FACE_MIN_MARGIN,
     });
@@ -5877,13 +5899,89 @@ app.put(
         .catch(() => {});
     }
 
+    // Phase 2: when the client also sends a snapshot of the matching moment,
+    // the server derives every face descriptor in that frame and decides the
+    // identity match itself. The snapshot itself is never stored.
+    let snapshotVerified = false;
+    if (faceDecision.applicable && snapshot) {
+      const parsedSnapshot = parseSnapshotDataUrl(snapshot);
+      if (!parsedSnapshot.ok) {
+        await logFaceRejection(parsedSnapshot.reason, {
+          distance: faceVerification?.distance ?? null,
+          deviceId: faceDecision.deviceId ?? null,
+        });
+        return res.status(422).json({
+          message: parsedSnapshot.message,
+          reason: parsedSnapshot.reason,
+        });
+      }
+
+      let detected;
+      try {
+        detected = await computeFaceDescriptors(parsedSnapshot.buffer);
+      } catch {
+        return res.status(503).json({
+          message:
+            "موتور تشخیص چهره در سرور آماده نیست؛ کمی بعد دوباره تلاش کنید.",
+          reason: "engine_unavailable",
+        });
+      }
+      if (!detected.ok) {
+        await logFaceRejection(detected.reason, {
+          distance: faceVerification?.distance ?? null,
+          deviceId: faceDecision.deviceId ?? null,
+        });
+        return res.status(422).json({
+          message: detected.message,
+          reason: detected.reason,
+        });
+      }
+
+      const stored = await pool.query(
+        `SELECT id AS "referenceId", features AS descriptor
+           FROM biometric_references
+          WHERE student_id=$1 AND kind='face_image'
+            AND features IS NOT NULL AND jsonb_array_length(features)=128`,
+        [studentId],
+      );
+      const match = evaluateSnapshotMatch({
+        liveFaces: detected.faces,
+        stored: stored.rows,
+        maxDistance: faceDecision.threshold,
+      });
+      if (!match.ok) {
+        await logFaceRejection(match.reason, {
+          distance: match.distance ?? faceVerification?.distance ?? null,
+          margin: faceVerification?.margin ?? null,
+          threshold: match.threshold ?? faceDecision.threshold ?? null,
+          liveness: faceDecision.liveness ?? null,
+          frameCount: faceDecision.frameCount ?? null,
+          deviceId: faceDecision.deviceId ?? null,
+          referenceId: match.referenceId ?? null,
+          snapshot: true,
+        });
+        return res.status(422).json({
+          message: match.message,
+          reason: match.reason,
+        });
+      }
+
+      // The server's measurement replaces the client's claim; the audit trail
+      // and stored event now reflect proof rather than an assertion.
+      snapshotVerified = true;
+      faceDecision.distance = match.distance;
+      if (match.referenceId) faceDecision.referenceId = match.referenceId;
+      faceDecision.snapshot = true;
+    }
+
     // Phase 3+ (A): the browser cannot be taken on its word. Every face-based
     // mark must include the live descriptor so the server can re-normalize and
     // re-score it against the student's stored gallery. Without this, a client
     // could simply claim distance=0 / liveness=blink and forge a biometric
     // record, so a missing descriptor is now a hard rejection instead of a
-    // silent skip.
-    if (faceDecision.applicable) {
+    // silent skip. A verified snapshot already proves identity, so the claim
+    // check is skipped in that case.
+    if (faceDecision.applicable && !snapshotVerified) {
       if (!faceVerification?.descriptor) {
         await logFaceRejection("live_descriptor_missing", {
           distance: faceVerification?.distance ?? null,
@@ -6066,7 +6164,7 @@ app.put(
             faceDecision.frameCount || null,
             faceDecision.deviceId,
             referenceId,
-            JSON.stringify({ status }),
+            JSON.stringify({ status, snapshot: snapshotVerified }),
           ],
         );
       }
