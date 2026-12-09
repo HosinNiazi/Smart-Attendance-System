@@ -15,7 +15,10 @@ export const FACE_FEATURE_VERSION = 1;
 export const FACE_DESCRIPTOR_MODEL = "face-recognition-128-v1";
 
 // Matching thresholds mirror the browser defaults so the two sides agree.
-export const DEFAULT_FACE_MAX_DISTANCE = 0.54;
+// 0.46 was calibrated on real photo pairs: every genuine pair scored <= 0.333
+// while the closest impostor pair scored >= 0.491, so 0.46 keeps a healthy
+// margin for genuine faces and closes the gap a tampered client could exploit.
+export const DEFAULT_FACE_MAX_DISTANCE = 0.46;
 export const DEFAULT_FACE_MIN_MARGIN = 0.035;
 
 // Hard limits the server accepts even if a client claims better numbers.

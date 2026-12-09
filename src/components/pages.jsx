@@ -3443,7 +3443,7 @@ export function Settings({
       lateAfter: "10",
       notifications: true,
       faceRecognition: true,
-      faceDistance: 0.54,
+      faceDistance: 0.46,
       faceMargin: 0.035,
       faceMinFrames: 3,
       faceLiveness: true,
@@ -3574,7 +3574,7 @@ export function Settings({
               <strong>آستانهٔ تطبیق چهره</strong>
               <small>
                 فاصلهٔ مجاز بین چهره و عکس مرجع (کمتر = سخت‌گیرانه‌تر). پیش‌فرض
-                ۰٫۵۴
+                ۰٫۴۶
               </small>
             </div>
             <input
@@ -3584,7 +3584,7 @@ export function Settings({
               max="0.7"
               className="form-control settings-input narrow"
               aria-label="آستانهٔ تطبیق چهره"
-              value={settings.faceDistance ?? 0.54}
+              value={settings.faceDistance ?? 0.46}
               onChange={(e) => update("faceDistance", e.target.value)}
             />
           </div>

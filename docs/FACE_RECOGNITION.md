@@ -98,7 +98,9 @@ GET /api/face-recognition/events?sessionId=...&studentId=...&limit=50
 
 - `organization_settings` ستون‌های `face_match_distance` (۰٫۳–۰٫۷)،
   `face_match_margin` (۰–۰٫۲)، `face_min_frames` (۱–۱۰) و
-  `face_liveness_required` دارد (مهاجرت `019_face_phase2.sql`).
+  `face_liveness_required` دارد (مهاجرت `019_face_phase2.sql`). مقدار
+  پیش‌فرض فاصله از `0.54` به **۰٫۴۶** کاهش یافت (مهاجرت
+  `025_face_threshold.sql`؛ جزئیات در فاز ۶).
 - این مقادیر در «تنظیمات» قابل ویرایش‌اند و با `PUT /api/settings` ذخیره می‌شوند.
 - سرور در `evaluateFaceAttendance` از همین سیاست استفاده می‌کند؛ سقف مطلق فاصله
   `0.75` و کف مطلق حاشیه `0.005` است تا کلاینت معیوب نتواند در را باز کند.
@@ -242,5 +244,25 @@ GET /api/face-recognition/events?sessionId=...&studentId=...&limit=50
 این فاز همچنان «حاشیهٔ اطمینان بین دانشجویان» (margin) را از کلاینت می‌گیرد و
 `evaluateFaceAttendance` آن را با سیاست دانشکده می‌سنجد؛ اما تأیید هویت
 (distance) کاملاً سمت سرور و بر پایهٔ پیکسل‌های واقعی است.
+
+## فاز ۶ (پیاده‌سازی‌شده): کالیبراسیون آستانهٔ تطبیق
+
+پس از فاز ۵، مسیر کامل (`parseSnapshotDataUrl` → `computeFaceDescriptors` →
+`evaluateSnapshotMatch`) روی جفت‌عکس‌های واقعی «یک نفر در دو عکس» سنجیده شد:
+جدول مرجع `ageitgey/face_recognition` (biden، kit_harington، obama،
+rose_leslie) به‌همراه عکس‌های محلی.
+
+- بیشترین فاصلهٔ چهرهٔ درست (genuine) روی دادهٔ نرمال‌شده: **۰٫۳۳۳**
+- کمترین فاصلهٔ چهرهٔ اشتباه (impostor): **۰٫۴۹۱** (میانه ۰٫۶۰۲)
+- در آستانهٔ قبلی `0.54`، یک کلاینت دستکاری‌شده می‌توانست بخشی از جفت‌های
+  اشتباه را بپذیرد؛ در `0.46` پذیرش اشتباه صفر شد و همهٔ جفت‌های درست باقی
+  ماندند.
+
+اکنون پیش‌فرض `DEFAULT_FACE_MAX_DISTANCE`، `settingsSchema`، پیش‌فرض‌های
+کلاینت و `FACE_MATCH_DISTANCE` همگی **۰٫۴۶** هستند. مهاجرت
+`025_face_threshold.sql` مقدار پیش‌فرض ستون را تغییر می‌دهد و فقط ردیف‌هایی را
+به‌روزرسانی می‌کند که هنوز همان مقدار پیش‌فرض قبلی (`0.54`) را دارند؛ مقدار
+سفارشی هر دانشکده دست‌نخورده می‌ماند. آستانه همچنان در «تنظیمات» قابل تغییر
+است.
 
 

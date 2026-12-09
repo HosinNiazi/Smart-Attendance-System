@@ -204,7 +204,7 @@ test("single-candidate matches may omit margin and threshold", () => {
   });
   assert.equal(result.ok, true);
   assert.equal(result.margin, null);
-  assert.equal(result.threshold, 0.54);
+  assert.equal(result.threshold, 0.46);
 });
 
 test("teacher-confirmed face attendance is accepted with a single frame", () => {

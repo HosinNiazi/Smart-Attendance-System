@@ -1316,7 +1316,7 @@ const settingsSchema = z.object({
   lateAfterMinutes: z.number().int().min(0).max(120),
   notificationsEnabled: z.boolean().default(true),
   faceRecognitionEnabled: z.boolean().default(true),
-  faceMatchDistance: z.number().min(0.3).max(0.7).default(0.54),
+  faceMatchDistance: z.number().min(0.3).max(0.7).default(0.46),
   faceMatchMargin: z.number().min(0).max(0.2).default(0.035),
   faceMinFrames: z.number().int().min(1).max(10).default(3),
   faceLivenessRequired: z.boolean().default(true),

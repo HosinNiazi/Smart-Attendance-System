@@ -208,7 +208,7 @@ export function adaptBootstrap(data) {
         lateAfter: String(data.settings.lateAfterMinutes ?? 10),
         notifications: data.settings.notificationsEnabled !== false,
         faceRecognition: data.settings.faceRecognitionEnabled !== false,
-        faceDistance: Number(data.settings.faceMatchDistance ?? 0.54),
+        faceDistance: Number(data.settings.faceMatchDistance ?? 0.46),
         faceMargin: Number(data.settings.faceMatchMargin ?? 0.035),
         faceMinFrames: Number(data.settings.faceMinFrames ?? 3),
         faceLiveness: data.settings.faceLivenessRequired !== false,

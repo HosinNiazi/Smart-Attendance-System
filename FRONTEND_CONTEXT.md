@@ -193,7 +193,7 @@ public/
 
 **Key Tunables**:
 - `scoreThreshold: 0.5` (live detection) and `0.45` (enrollment/legacy descriptors)
-- match distance and margin come from settings (`faceDistance` default `0.54`, `faceMargin` default `0.035`), configurable on the Settings page
+- match distance and margin come from settings (`faceDistance` default `0.46`, `faceMargin` default `0.035`), configurable on the Settings page
 - scan intervals live in `src/face/liveness.js` (`FACE_SCAN_INTERVAL_MS=70`, `CLASSROOM_SCAN_INTERVAL_MS=120`)
 - EAR thresholds live in `src/face/liveness.js` (`MIN/MAX_BASELINE`, `CLOSE_RATIO`, `REOPEN_RATIO`)
 
