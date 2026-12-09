@@ -40,6 +40,7 @@ import {
   describeReferenceInWorker,
   workerReady,
 } from "../face/workerClient.js";
+import { loadFaceModels } from "../face/loadModels.js";
 import { playBeep as playUnknown, playSuccess } from "../audio/sfx.js";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { exportAttendanceExcel } from "../reports/exportAttendanceExcel.js";
@@ -1562,11 +1563,7 @@ export function FaceAttendance({
   const ensureFaceApi = React.useCallback(async () => {
     if (faceApiRef.current) return faceApiRef.current;
     const faceapi = await import("@vladmandic/face-api");
-    await Promise.all([
-      faceapi.nets.tinyFaceDetector.loadFromUri("/models"),
-      faceapi.nets.faceLandmark68TinyNet.loadFromUri("/models"),
-      faceapi.nets.faceRecognitionNet.loadFromUri("/models"),
-    ]);
+    await loadFaceModels(faceapi);
     faceApiRef.current = faceapi;
     return faceapi;
   }, []);

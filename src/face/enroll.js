@@ -7,6 +7,7 @@
 // descriptor space stays identical.
 
 import { FACE_DESCRIPTOR_VERSION } from "./liveness.js";
+import { loadFaceModels } from "./loadModels.js";
 
 let modelsPromise = null;
 
@@ -14,11 +15,7 @@ export function loadFaceApi() {
   if (!modelsPromise) {
     modelsPromise = import("@vladmandic/face-api")
       .then(async (faceapi) => {
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri("/models"),
-          faceapi.nets.faceLandmark68TinyNet.loadFromUri("/models"),
-          faceapi.nets.faceRecognitionNet.loadFromUri("/models"),
-        ]);
+        await loadFaceModels(faceapi);
         return faceapi;
       })
       .catch((error) => {

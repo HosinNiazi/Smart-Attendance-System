@@ -6,20 +6,21 @@ const pkg = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf8"),
 );
 
-// face-api loads model manifests and `.bin` weight files with fetch(). Some
-// browsers/download managers treat an `application/octet-stream` response
-// without `Content-Disposition` as a download, so the headers are made
-// explicit during dev and preview. Production hosts need the same headers
-// (see public/_headers).
+// face-api loads model manifests and `.weights` weight files with fetch().
+// Download managers intercept `application/octet-stream`/`.bin` responses and
+// turn them into downloads, which aborts the fetch and leaves the face models
+// unloaded. The weights are therefore served with a dedicated binary type and
+// `Content-Disposition: inline` during dev and preview. Production hosts need
+// the same headers (see public/_headers and docs/DEPLOYMENT.md).
 function modelHeaderPlugin() {
   const apply = (req, res) => {
     const pathname = String(req.url || "").split("?")[0];
-    if (!/\/models\/[^/]+\.(bin|json)$/i.test(pathname)) return;
+    if (!/\/models\/[^/]+\.(weights|bin|json)$/i.test(pathname)) return;
     res.setHeader("Content-Disposition", "inline");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "public, max-age=3600");
-    if (/\.bin$/i.test(pathname)) {
-      res.setHeader("Content-Type", "application/octet-stream");
+    if (/\.(weights|bin)$/i.test(pathname)) {
+      res.setHeader("Content-Type", "application/x-face-weights");
     }
   };
   const install = (server) => {

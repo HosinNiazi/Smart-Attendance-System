@@ -2,7 +2,7 @@
 const SHELL_CACHE = "hozorban-shell-v2";
 // Models change rarely and are the largest downloads (~6.6 MB). Keeping them in
 // a separate cache means a normal app update does not re-download them.
-const MODEL_CACHE = "hozorban-models-v1";
+const MODEL_CACHE = "hozorban-models-v2";
 const OFFLINE_URL = "/offline.html";
 
 const SHELL_PRECACHE = [
@@ -21,11 +21,11 @@ const SHELL_PRECACHE = [
 
 const MODEL_PRECACHE = [
   "/models/tiny_face_detector_model-weights_manifest.json",
-  "/models/tiny_face_detector_model.bin",
+  "/models/tiny_face_detector_model.weights",
   "/models/face_landmark_68_tiny_model-weights_manifest.json",
-  "/models/face_landmark_68_tiny_model.bin",
+  "/models/face_landmark_68_tiny_model.weights",
   "/models/face_recognition_model-weights_manifest.json",
-  "/models/face_recognition_model.bin",
+  "/models/face_recognition_model.weights",
 ];
 
 async function precache(cacheName, urls) {

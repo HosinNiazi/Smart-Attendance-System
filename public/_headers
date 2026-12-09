@@ -23,12 +23,13 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
-# face-api loads model manifests and .bin weight files with fetch(). Serve them
-# as inline download-free responses with an explicit content type.
+# face-api loads model manifests and .weights weight files with fetch(). Serve
+# them as inline download-free responses with an explicit binary content type so
+# download managers do not intercept the request and turn it into a download.
 /models/*
   Content-Disposition: inline
   X-Content-Type-Options: nosniff
   Cache-Control: public, max-age=31536000, immutable
 
-/models/*.bin
-  Content-Type: application/octet-stream
+/models/*.weights
+  Content-Type: application/x-face-weights

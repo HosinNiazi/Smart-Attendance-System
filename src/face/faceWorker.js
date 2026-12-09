@@ -15,6 +15,7 @@
 
 import * as faceapi from "@vladmandic/face-api";
 import { eyeAspectRatio } from "./liveness.js";
+import { loadFaceModels } from "./loadModels.js";
 
 // tfjs cannot detect its environment inside a module worker (no `document`),
 // so it must be told explicitly before any model load or inference. `initialize`
@@ -52,11 +53,7 @@ const modelsPromise = (async () => {
     }
   }
   await faceapi.tf.ready();
-  await Promise.all([
-    faceapi.nets.tinyFaceDetector.loadFromUri("/models"),
-    faceapi.nets.faceLandmark68TinyNet.loadFromUri("/models"),
-    faceapi.nets.faceRecognitionNet.loadFromUri("/models"),
-  ]);
+  await loadFaceModels(faceapi);
   self.postMessage({ type: "ready" });
 })().catch((error) => {
   // Tell the client immediately so it switches to the main-thread fallback

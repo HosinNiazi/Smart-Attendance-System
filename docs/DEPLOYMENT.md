@@ -200,11 +200,11 @@ server {
     }
 
     # مدل‌های face-api
-    location ~* ^/models/.*\.(bin|json)$ {
+    location ~* ^/models/.*\.(weights|bin|json)$ {
         add_header Content-Disposition inline always;
         add_header X-Content-Type-Options nosniff always;
         add_header Cache-Control "public, max-age=3600" always;
-        types { application/octet-stream bin; application/json json; }
+        types { application/x-face-weights weights; application/json json; }
         try_files $uri =404;
     }
 
