@@ -59,6 +59,9 @@ export default defineConfig({
       },
     },
   },
+  // The face worker is a module worker and now imports the embedded model data
+  // lazily, which requires ES output (the default "iife" cannot code-split).
+  worker: { format: "es" },
   build: {
     rollupOptions: {
       output: {

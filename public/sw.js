@@ -1,8 +1,8 @@
-/* Service worker حضوربان — offline app shell plus face-api model cache. */
-const SHELL_CACHE = "hozorban-shell-v2";
-// Models change rarely and are the largest downloads (~6.6 MB). Keeping them in
-// a separate cache means a normal app update does not re-download them.
-const MODEL_CACHE = "hozorban-models-v2";
+/* Service worker حضوربان — offline app shell. */
+// The face-api weights are embedded in the app bundle now, so there is no model
+// cache to keep: precaching them would only trigger the download managers this
+// project deliberately avoids.
+const SHELL_CACHE = "hozorban-shell-v3";
 const OFFLINE_URL = "/offline.html";
 
 const SHELL_PRECACHE = [
@@ -19,20 +19,11 @@ const SHELL_PRECACHE = [
   "/fonts/Vazirmatn-Variable.woff2",
 ];
 
-const MODEL_PRECACHE = [
-  "/models/tiny_face_detector_model-weights_manifest.json",
-  "/models/tiny_face_detector_model.weights",
-  "/models/face_landmark_68_tiny_model-weights_manifest.json",
-  "/models/face_landmark_68_tiny_model.weights",
-  "/models/face_recognition_model-weights_manifest.json",
-  "/models/face_recognition_model.weights",
-];
-
 async function precache(cacheName, urls) {
   const cache = await caches.open(cacheName);
   await Promise.allSettled(
     urls.map(async (url) => {
-      // Re-installing a new shell must not re-fetch unchanged models.
+      // Re-installing a new shell must not re-fetch unchanged assets.
       if (await cache.match(url)) return;
       const response = await fetch(new Request(url, { cache: "reload" }));
       if (response.ok) await cache.put(url, response);
@@ -40,8 +31,8 @@ async function precache(cacheName, urls) {
   );
 }
 
-function cacheKeyFor(url) {
-  return url.pathname.startsWith("/models/") ? MODEL_CACHE : SHELL_CACHE;
+function cacheKeyFor() {
+  return SHELL_CACHE;
 }
 
 async function cacheFirst(request, cacheName) {
@@ -77,10 +68,7 @@ async function staleWhileRevalidate(request, cacheName) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    Promise.all([
-      precache(SHELL_CACHE, SHELL_PRECACHE),
-      precache(MODEL_CACHE, MODEL_PRECACHE),
-    ]).then(() => self.skipWaiting()),
+    precache(SHELL_CACHE, SHELL_PRECACHE).then(() => self.skipWaiting()),
   );
 });
 
@@ -92,10 +80,7 @@ self.addEventListener("activate", (event) => {
         Promise.all(
           keys
             .filter(
-              (key) =>
-                key.startsWith("hozorban-") &&
-                key !== SHELL_CACHE &&
-                key !== MODEL_CACHE,
+              (key) => key.startsWith("hozorban-") && key !== SHELL_CACHE,
             )
             .map((key) => caches.delete(key)),
         ),
@@ -133,9 +118,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const cacheName = cacheKeyFor(url);
+  const cacheName = cacheKeyFor();
   const cacheFirstPath =
-    url.pathname.startsWith("/models/") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname.startsWith("/fonts/") ||
     url.pathname.startsWith("/assets/");

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/embed-face-models.mjs",
     "build": "vite build",
     "postbuild": "node scripts/build-seo.mjs",
     "preview": "vite preview",
