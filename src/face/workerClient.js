@@ -9,6 +9,12 @@ const REQUEST_TIMEOUT_MS = 20000;
 // frames' budget means the worker is effectively unusable and the main thread
 // should take over for the rest of the session.
 const DETECT_TIMEOUT_MS = 3000;
+// Building a descriptor for a legacy reference photo is a one-off background
+// job (result is cached), and the very first inference in the worker can be
+// slow while tfjs compiles its kernels. A short timeout here used to abandon
+// that first photo and disable the worker, which made the whole list fall back
+// to the slow main thread and look like a permanent hang.
+const DESCRIBE_TIMEOUT_MS = 90000;
 
 let worker = null;
 let startup = null; // Promise<boolean> — resolves true when the worker answered
@@ -135,14 +141,25 @@ export async function detectFacesInWorker(bitmap) {
   }
 }
 
-// Builds a descriptor for a legacy reference photo, or null when the worker is
-// unavailable / finds no face. The caller decides on caching and fallback.
+// Builds a descriptor for a legacy reference photo. Returns
+// `{ handled: true, descriptor }` when the worker actually processed the photo
+// (descriptor is null when no face was found), or null when the worker is
+// unavailable and the caller should use the main-thread fallback.
 export async function describeReferenceInWorker(url) {
   if (!createWorkerClient() || broken) return null;
   try {
-    const data = await request({ type: "describe", id: 0, url });
-    return data.descriptor || null;
+    const data = await request(
+      { type: "describe", id: 0, url },
+      null,
+      DESCRIBE_TIMEOUT_MS,
+    );
+    return { handled: true, descriptor: data.descriptor || null };
   } catch {
+    // A worker that cannot answer within the timeout would otherwise make every
+    // remaining reference photo wait the full timeout. Disable it for this
+    // session and let the main-thread fallback handle the rest.
+    broken = true;
+    failPending("worker describe failed");
     return null;
   }
 }

@@ -45,6 +45,47 @@ import { playBeep as playUnknown, playSuccess } from "../audio/sfx.js";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { exportAttendanceExcel } from "../reports/exportAttendanceExcel.js";
 
+// Bounds one async step so a single damaged photo or a lost WebGL context can
+// never leave "checking reference photos" running forever.
+function withTimeout(promise, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("timed out")),
+      timeoutMs,
+    );
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+// The main-thread fallback must not feed a 3000+ px phone photo straight to
+// tfjs: that allocates hundreds of MB and stalls (or kills) the tab. The
+// detector only needs a small image, so shrink it before inference.
+const MAX_REFERENCE_SIDE = 640;
+
+function downscaleForDetection(image) {
+  const width = image.naturalWidth || image.width || 0;
+  const height = image.naturalHeight || image.height || 0;
+  const longest = Math.max(width, height);
+  if (!longest || longest <= MAX_REFERENCE_SIDE) return image;
+  const scale = MAX_REFERENCE_SIDE / longest;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas
+    .getContext("2d")
+    .drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 const PRESENT_STATUS = "\u062d\u0627\u0636\u0631";
 const ABSENT_STATUS = "\u063a\u0627\u06cc\u0628";
 const LATE_STATUS = "\u062a\u0623\u062e\u06cc\u0631";
@@ -1645,14 +1686,31 @@ export function FaceAttendance({
             }
             // Option B: legacy photos are decoded in the worker; the main
             // thread only pays this cost when the worker is unavailable.
-            const workerDescriptor = await describeReferenceInWorker(
-              reference.url,
+            const workerResult = await describeReferenceInWorker(reference.url);
+            if (workerResult?.handled) {
+              if (workerResult.descriptor) {
+                await setCachedDescriptor(cacheKey, workerResult.descriptor);
+                registered.push({
+                  studentId: student.id,
+                  referenceId: reference.id || null,
+                  descriptor: new Float32Array(workerResult.descriptor),
+                });
+              } else {
+                invalid += 1;
+              }
+              continue;
+            }
+            const fallbackApi = await ensureFaceApi();
+            // A damaged or huge photo must not stall the whole list: cap the
+            // fallback work per photo and keep going.
+            const image = downscaleForDetection(
+              await withTimeout(
+                fallbackApi.fetchImage(reference.url),
+                60000,
+              ),
             );
-            let descriptor = workerDescriptor;
-            if (!descriptor) {
-              const fallbackApi = await ensureFaceApi();
-              const image = await fallbackApi.fetchImage(reference.url);
-              const result = await fallbackApi
+            const result = await withTimeout(
+              fallbackApi
                 .detectSingleFace(
                   image,
                   new fallbackApi.TinyFaceDetectorOptions({
@@ -1661,9 +1719,10 @@ export function FaceAttendance({
                   }),
                 )
                 .withFaceLandmarks(true)
-                .withFaceDescriptor();
-              descriptor = result ? Array.from(result.descriptor) : null;
-            }
+                .withFaceDescriptor(),
+              60000,
+            );
+            const descriptor = result ? Array.from(result.descriptor) : null;
             if (descriptor) {
               await setCachedDescriptor(cacheKey, descriptor);
               registered.push({

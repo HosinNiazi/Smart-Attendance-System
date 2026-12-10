@@ -83,11 +83,34 @@ function eyeRatioOf(landmarks) {
   };
 }
 
-// face-api's `toNetInput` only accepts HTML media elements or tensors, and a
-// worker has no HTMLMediaElement. Converting the bitmap to a Tensor3D keeps
-// detection possible inside the worker.
-function bitmapToTensor(bitmap) {
-  return faceapi.tf.browser.fromPixels(bitmap);
+// Reference photos and camera frames can be much larger than the detector needs
+// (a phone photo can be 3000+ px per side). Converting those straight to a
+// tensor allocates hundreds of MB, which loses the WebGL context and can hang
+// the request forever. Downscaling to at most 640 px on the long side keeps
+// detection accurate while bounding memory use.
+const MAX_INPUT_SIDE = 640;
+
+function toInputSource(bitmap, margin = 0) {
+  const cropX = Math.round(bitmap.width * margin);
+  const cropY = Math.round(bitmap.height * margin);
+  const sourceWidth = bitmap.width - cropX * 2;
+  const sourceHeight = bitmap.height - cropY * 2;
+  const longest = Math.max(sourceWidth, sourceHeight);
+  if (
+    margin === 0 &&
+    (longest <= MAX_INPUT_SIDE || typeof OffscreenCanvas === "undefined")
+  ) {
+    return bitmap;
+  }
+  if (typeof OffscreenCanvas === "undefined") return bitmap;
+  const scale = Math.min(1, MAX_INPUT_SIDE / longest);
+  const width = Math.max(1, Math.round(sourceWidth * scale));
+  const height = Math.max(1, Math.round(sourceHeight * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  canvas
+    .getContext("2d")
+    .drawImage(bitmap, cropX, cropY, sourceWidth, sourceHeight, 0, 0, width, height);
+  return canvas;
 }
 
 self.onmessage = async (event) => {
@@ -101,12 +124,14 @@ self.onmessage = async (event) => {
     }
 
     if (message.type === "detect") {
-      const tensor = bitmapToTensor(message.bitmap);
+      // Downscale oversized camera frames, then hand face-api a canvas instead
+      // of a full-resolution tensor.
+      const input = toInputSource(message.bitmap);
       let results = [];
       try {
         results = await faceapi
           .detectAllFaces(
-            tensor,
+            input,
             new faceapi.TinyFaceDetectorOptions({
               inputSize: 320,
               scoreThreshold: 0.5,
@@ -115,8 +140,11 @@ self.onmessage = async (event) => {
           .withFaceLandmarks(true)
           .withFaceDescriptors();
       } finally {
-        tensor.dispose();
         message.bitmap?.close?.();
+        if (input !== message.bitmap) {
+          input.width = 0;
+          input.height = 0;
+        }
       }
       self.postMessage({
         type: "result",
@@ -142,21 +170,35 @@ self.onmessage = async (event) => {
       }
       const bitmap = await createImageBitmap(await response.blob());
       let descriptor = null;
-      const tensor = bitmapToTensor(bitmap);
       try {
-        const result = await faceapi
-          .detectSingleFace(
-            tensor,
-            new faceapi.TinyFaceDetectorOptions({
-              inputSize: 320,
-              scoreThreshold: 0.45,
-            }),
-          )
-          .withFaceLandmarks(true)
-          .withFaceDescriptor();
-        descriptor = result ? Array.from(result.descriptor) : null;
+        // A single whole-frame pass can miss a face that fills most of the
+        // photo (or sits inside a lot of empty background). Retry on slightly
+        // tighter crops before deciding the photo is unusable.
+        for (const margin of [0, 0.08, 0.16]) {
+          const input = toInputSource(bitmap, margin);
+          try {
+            const result = await faceapi
+              .detectSingleFace(
+                input,
+                new faceapi.TinyFaceDetectorOptions({
+                  inputSize: 320,
+                  scoreThreshold: 0.45,
+                }),
+              )
+              .withFaceLandmarks(true)
+              .withFaceDescriptor();
+            if (result) {
+              descriptor = Array.from(result.descriptor);
+              break;
+            }
+          } finally {
+            if (input !== bitmap) {
+              input.width = 0;
+              input.height = 0;
+            }
+          }
+        }
       } finally {
-        tensor.dispose();
         bitmap.close?.();
       }
       self.postMessage({
