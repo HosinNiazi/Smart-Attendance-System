@@ -1,0 +1,177 @@
+/* Grades, transcript and analytics */
+.grades-page{display:grid;gap:16px}
+.grades-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:22px 24px;border-radius:20px;background:linear-gradient(135deg,#eef2ff,#f7f9ff 55%,#eefaf5);border:1px solid #dfe7f7}
+.grades-hero h1{margin:6px 0 6px;font-size:24px;color:#101828}
+.grades-hero p{margin:0;max-width:720px;color:#475467;font-size:13px;line-height:1.9}
+.grades-eyebrow{display:inline-flex;align-items:center;gap:7px;font-size:11px;font-weight:700;color:#4361ee}
+.grades-eyebrow i{width:7px;height:7px;border-radius:50%;background:#4361ee;display:inline-block}
+.grades-hero-mark{width:64px;height:64px;flex-shrink:0;border-radius:18px;display:grid;place-items:center;font-size:28px;color:#fff;background:linear-gradient(145deg,#536dfe,#394dd8);box-shadow:0 12px 28px #394dd838}
+.grade-toolbar{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;padding:16px 18px}
+.grade-toolbar .form-label{min-width:230px;flex:1}
+.grade-toolbar-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;color:#667085;font-size:12px}
+.grade-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-right:auto}
+.grade-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.grade-section-head h2{margin:0;font-size:16px;color:#101828}
+.grade-section-head small{color:#667085;font-size:12px}
+.grade-empty{padding:22px;text-align:center;color:#667085;font-size:13px;margin:0}
+.grade-table-wrap{overflow:auto;border:1px solid #e6ebf4;border-radius:14px;max-height:70vh}
+.grade-table{width:100%;border-collapse:collapse;font-size:12px;min-width:520px}
+.grade-table th{position:sticky;top:0;z-index:2;background:#f4f7fe;color:#344054;text-align:right;padding:10px 11px;font-weight:700;border-bottom:1px solid #e6ebf4;white-space:nowrap}
+.grade-table th small{display:block;font-weight:400;color:#8b97ab;font-size:10px;margin-top:2px}
+.grade-table td{padding:9px 11px;border-bottom:1px solid #eef1f7;color:#1d2939;vertical-align:middle}
+.grade-table tbody tr:hover{background:#fafbff}
+.grade-table td strong{display:block;font-size:12px}
+.grade-table td small{display:block;color:#8b97ab;font-size:10px;margin-top:2px}
+.grade-sticky-col{position:sticky;right:0;background:#fff;z-index:1;min-width:190px;box-shadow:-1px 0 0 #e6ebf4 inset}
+.grade-table tbody tr:hover .grade-sticky-col{background:#fafbff}
+.grade-score-table{min-width:760px}
+.grade-score-input{min-width:84px;padding:6px 8px;font-size:12px;text-align:center}
+.grade-unconfirmed input{border-color:#e3a23a;background:#fff8eb}
+.grade-pending{color:#b87518!important;font-weight:600;font-size:11px!important}
+.grade-status{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.grade-status-muted{background:#eef1f7;color:#5b6577}
+.grade-status-warning{background:#fff3df;color:#b87518}
+.grade-status-info{background:#e9efff;color:#3b55d8}
+.grade-status-danger{background:#ffedf0;color:#be4156}
+.grade-status-success{background:#e5f8f0;color:#16885f}
+.grade-alert{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 18px;border-radius:14px}
+.grade-alert strong{display:block;font-size:13px}
+.grade-alert p{margin:5px 0;font-size:12.5px;line-height:1.9}
+.grade-alert small{color:#667085;font-size:11px}
+.grade-alert-warning{background:#fff8eb;border:1px solid #f2d59e;color:#7a5716}
+.grade-alert-danger{background:#fff1f3;border:1px solid #f3c2cc;color:#8c2231}
+.grade-ack{font-size:12px;font-weight:700;color:#16885f}
+.grade-toolbar .grade-danger,.grade-danger{color:#be4156!important}
+.grade-weight-ok{color:#16885f!important;font-weight:700}
+.grade-weight-bad{color:#be4156!important;font-weight:700}
+.grade-import{padding:16px 18px;display:grid;gap:10px}
+.grade-import strong{font-size:13px;color:#101828}
+.grade-import-row{display:flex;gap:9px;flex-wrap:wrap}
+.grade-import-row .form-select{min-width:190px;flex:1}
+.grade-import small{color:#667085;font-size:11px}
+.grade-submit-row{margin-top:14px}
+.grade-lock-note{color:#667085;font-size:11.5px}
+.grade-term-form{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;padding:18px}
+.grade-term-form .form-label{min-width:190px;flex:1}
+.grade-check{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#475467;padding-bottom:10px}
+.grade-row-actions{display:flex;gap:6px;flex-wrap:wrap}
+.grade-sheet-list{display:grid;gap:9px}
+.grade-sheet-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;border:1px solid #e6ebf4;border-radius:13px;background:#fff;text-align:right;width:100%;cursor:pointer;transition:border-color .15s,background .15s}
+.grade-sheet-item:hover{border-color:#b9c8f5;background:#f8faff}
+.grade-sheet-item>div{display:grid;gap:3px;flex:1}
+.grade-sheet-item strong{font-size:13px;color:#101828}
+.grade-sheet-item small{font-size:11px;color:#667085}
+.grade-sheet-item>i{color:#8b97ab}
+.grade-sheet-static{cursor:default}
+.grade-review-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px}
+.grade-review-head>div:first-child{display:grid;gap:6px}
+.grade-review-head h2{margin:4px 0 0;font-size:18px}
+.grade-review-head small{color:#667085;font-size:11.5px}
+.grade-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.grade-kpis article{display:grid;gap:5px;padding:14px 16px;border:1px solid #e6ebf4;border-top:3px solid #4361ee;border-radius:13px;background:#fbfcff}
+.grade-kpis span{font-size:11px;color:#667085}
+.grade-kpis strong{font-size:20px;color:#101828}
+.grade-bars{display:flex;align-items:flex-end;gap:3px;height:34px;min-width:120px}
+.grade-bar{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;flex:1;height:100%}
+.grade-bar>span{width:100%;min-height:2px;border-radius:3px 3px 0 0;background:linear-gradient(180deg,#6b83ff,#4361ee)}
+.grade-bar small{font-size:7px;color:#8b97ab}
+.grade-risk{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.grade-risk-low{background:#e5f8f0;color:#16885f}
+.grade-risk-medium{background:#fff3df;color:#b87518}
+.grade-risk-high{background:#ffedf0;color:#be4156}
+.grade-risk-critical{background:#be4156;color:#fff}
+.grade-analysis{display:grid;gap:16px}
+.grade-analysis-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:20px}
+.grade-analysis-hero h2{margin:5px 0 6px;font-size:19px}
+.grade-analysis-hero p{margin:0;color:#475467;font-size:12.5px;line-height:1.9;max-width:680px}
+.grade-reasons,.grade-advice{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.grade-reasons li{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:#344054;line-height:1.8}
+.grade-reasons i{color:#4361ee;margin-top:2px}
+.grade-advice li{padding:11px 14px;border-radius:12px;font-size:12.5px;line-height:1.85;border:1px solid #e6ebf4;background:#f8faff;color:#344054}
+.grade-advice-success{border-color:#bfe9d8!important;background:#f0fdf7!important;color:#146b4c!important}
+.grade-advice-warning{border-color:#f2d59e!important;background:#fffaf0!important;color:#7a5716!important}
+.grade-advice-danger{border-color:#f3c2cc!important;background:#fff5f6!important;color:#8c2231!important}
+.grade-advice-info{border-color:#cdd9f8!important;background:#f5f8ff!important;color:#3b55d8!important}
+
+/* Transcript document (screen + print) */
+.transcript-tab{display:grid;gap:14px}
+.transcript-toolbar{position:sticky;top:0;z-index:3}
+.transcript-print-root{max-width:860px;margin:0 auto;width:100%;padding:26px 30px;background:#fff;color:#101828;border:1px solid #e4e9f2;border-radius:16px;box-shadow:0 14px 40px #10182812;font-family:'Vazirmatn',Tahoma,sans-serif;direction:rtl}
+.trp-header{display:grid;grid-template-columns:1.2fr auto 1fr;gap:14px;align-items:center;padding-bottom:12px;border-bottom:2px solid #4361ee}
+.trp-brand{display:flex;align-items:center;gap:9px}
+.trp-logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(145deg,#536dfe,#394dd8);color:#fff;display:grid;place-items:center;font-size:20px}
+.trp-brand strong{display:block;font-size:14px;color:#101828}
+.trp-brand small{display:block;color:#3f4a5c;font-size:10px;margin-top:2px}
+.trp-title{text-align:center}
+.trp-title>span{display:inline-flex;padding:2px 10px;border-radius:999px;background:#eef2ff;color:#4361ee;font-size:10px;font-weight:700}
+.trp-title h2{margin:5px 0 0;font-size:18px;color:#101828}
+.trp-code{justify-self:end;text-align:left;display:grid;gap:3px;font-size:10px;color:#3f4a5c}
+.trp-code strong{font-size:12px;color:#1d2939;letter-spacing:.5px}
+.trp-student{display:grid;grid-template-columns:92px 1fr;gap:16px;align-items:center;margin:16px 0}
+.trp-photo{width:92px;height:110px;border-radius:12px;overflow:hidden;border:2px solid #e4e9f2;display:grid;place-items:center;background:#f4f7fe;color:#8b97ab;font-size:34px}
+.trp-photo img{width:100%;height:100%;object-fit:cover}
+.trp-student-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 16px}
+.trp-student-grid>div{display:grid;gap:3px}
+.trp-student-grid span{font-size:10px;color:#667085}
+.trp-student-grid strong{font-size:12.5px;color:#101828}
+.trp-table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
+.trp-table thead{display:table-header-group}
+.trp-table th{background:#4361ee;color:#fff;padding:7px 8px;border:1px solid #3b55d8;text-align:center;font-weight:700}
+.trp-table td{padding:7px 8px;border:1px solid #e4e9f2;text-align:center;vertical-align:top}
+.trp-table tbody tr:nth-child(even){background:#fafbff}
+.trp-course-name{text-align:right!important;font-weight:700}
+.trp-course-name small{display:block;font-weight:400;color:#8b97ab;font-size:9px;margin-top:2px}
+.trp-items{text-align:right!important}
+.trp-items span{display:inline-block;margin:0 0 3px 8px;font-size:9.5px;color:#475467;white-space:nowrap}
+.trp-items b{color:#101828}
+.trp-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:14px 0}
+.trp-summary>div{display:grid;gap:3px;padding:9px 11px;border:1px solid #e4e9f2;border-top:3px solid #26a879;border-radius:9px;background:#fbfcfe}
+.trp-summary span{font-size:9.5px;color:#667085}
+.trp-summary strong{font-size:15px;color:#101828}
+.trp-footer{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:14px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px dashed #cfd8e8}
+.trp-seal{display:grid;place-items:center}
+.trp-seal-ring{width:112px;height:112px;border-radius:50%;border:2px dashed #4361ee;display:grid;place-items:center;align-content:center;gap:2px;text-align:center;padding:8px;color:#3b55d8;transform:rotate(-6deg)}
+.trp-seal-ring span{font-size:11px;font-weight:700}
+.trp-seal-ring strong{font-size:9px;line-height:1.4}
+.trp-seal-ring small{font-size:8px;color:#667085}
+.trp-sign{display:grid;gap:3px;text-align:center;padding-top:18px;border-top:1px solid #cfd8e8}
+.trp-sign span{font-size:9.5px;color:#667085}
+.trp-sign strong{font-size:12px;color:#101828}
+.trp-sign small{font-size:9px;color:#8b97ab}
+.trp-qr{display:grid;place-items:center;gap:4px}
+.trp-qr img{width:86px;height:86px;border:1px solid #e4e9f2;border-radius:8px;background:#fff}
+.trp-qr small{font-size:8.5px;color:#667085}
+.trp-note{margin:12px 0 0;font-size:9px;color:#667085;text-align:center;line-height:1.8}
+
+@media(max-width:900px){
+  .grade-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .trp-header{grid-template-columns:1fr}
+  .trp-code{justify-self:start;text-align:right}
+  .trp-student{grid-template-columns:1fr}
+  .trp-student-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .trp-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .trp-footer{grid-template-columns:1fr 1fr}
+}
+@media(max-width:600px){
+  .grades-hero{padding:16px}
+  .grades-hero h1{font-size:19px}
+  .grade-toolbar .form-label{min-width:100%}
+  .trp-student-grid{grid-template-columns:1fr}
+  .trp-summary{grid-template-columns:1fr}
+  .trp-footer{grid-template-columns:1fr}
+  .transcript-print-root{padding:16px;border-radius:0}
+}
+
+@media print{
+  @page{size:A4 portrait;margin:12mm}
+  html,body{background:#fff!important}
+  .transcript-print-root,.transcript-print-root *{visibility:visible!important}
+  .transcript-print-root{display:block!important;position:absolute;inset:0 auto auto 0;width:100%;max-width:none;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;background:#fff;color:#101828}
+  .transcript-tab>*{display:none!important}
+  .transcript-tab>.transcript-print-root{display:block!important}
+  .student-portal-header,.student-portal-tabs,.topbar,.sidebar,.main-footer,.help-fab,.toast{display:none!important}
+  .trp-table{font-size:9.5pt}
+  .trp-table th,.trp-table td{padding:5px 6px}
+  .trp-table tbody tr{page-break-inside:avoid}
+  .trp-footer{page-break-inside:avoid}
+}

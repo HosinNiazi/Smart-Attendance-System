@@ -105,6 +105,10 @@ export function adaptBootstrap(data) {
       .filter(Boolean),
     count: (course.studentIds || []).length,
     databaseId: course.id,
+    termId: course.termId || null,
+    credits: course.credits == null ? 3 : Number(course.credits),
+    passingScore: course.passingScore == null ? 10 : Number(course.passingScore),
+    level: course.level || "faculty",
   }));
 
   const courseByDatabaseId = new Map(

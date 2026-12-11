@@ -9,6 +9,7 @@ import {
   StudentCalendar,
 } from "./phase2.jsx";
 import { StudentExams } from "./StudentExams.jsx";
+import { StudentTranscript, StudentGradeAnalysis } from "./Grades.jsx";
 import { HelpChat } from "../help/HelpChat.jsx";
 import MfaSettings from "./MfaSettings.jsx";
 import { PwaInstallButton } from "./PwaInstall.jsx";
@@ -4730,6 +4731,8 @@ export function StudentPortal({
   const tabs = [
     { id: "overview", label: "نمای کلی", icon: "bi-grid-1x2" },
     { id: "exams", label: "آزمون‌ها", icon: "bi-journal-check" },
+    { id: "transcript", label: "کارنامه", icon: "bi-file-earmark-text" },
+    { id: "grade-analysis", label: "تحلیل وضعیت", icon: "bi-graph-up-arrow" },
     { id: "fingerprint", label: "اثر انگشت", icon: "bi-fingerprint" },
     { id: "profile", label: "پروفایل من", icon: "bi-person-circle" },
     { id: "tickets", label: "تیکت‌ها", icon: "bi-ticket" },
@@ -5570,6 +5573,16 @@ export function StudentPortal({
         )}
         {tab === "exams" && (
           <StudentExams notify={setPortalToast} student={student} />
+        )}
+        {tab === "transcript" && (
+          <StudentTranscript
+            notify={setPortalToast}
+            student={student}
+            photo={photo}
+          />
+        )}
+        {tab === "grade-analysis" && (
+          <StudentGradeAnalysis notify={setPortalToast} />
         )}
         {tab === "leave" && (
           <section className="student-help-section">

@@ -4,6 +4,7 @@ import 'bootstrap/dist/css/bootstrap.rtl.min.css';
 import 'bootstrap-icons/font/bootstrap-icons.css';
 import './styles.css';
 import './styles-home.css';
+import './styles-grades.css';
 import App from './App.jsx';
 import { AppErrorBoundary } from './components/shared.jsx';
 import { ConfirmProvider } from './components/confirm.jsx';

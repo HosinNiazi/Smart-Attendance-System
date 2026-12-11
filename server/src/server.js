@@ -41,6 +41,8 @@ import {
   permissionsForRole,
   staffRoleAllows,
 } from "./permissions.js";
+import { registerGradeRoutes } from "./gradesRoutes.js";
+import { verifyPayload } from "./transcriptSignature.js";
 import {
   DEFAULT_FACE_MAX_DISTANCE,
   DEFAULT_FACE_MIN_MARGIN,
@@ -98,6 +100,10 @@ function derivedKey(label, explicit) {
 const mfaSecretKey = derivedKey("mfa", process.env.MFA_ENCRYPTION_KEY);
 const uploadSigningKey = derivedKey("upload", process.env.UPLOAD_SIGNING_SECRET);
 const captchaSigningKey = derivedKey("captcha", process.env.CAPTCHA_SECRET);
+const transcriptSigningKey = derivedKey(
+  "transcript",
+  process.env.TRANSCRIPT_SIGNING_SECRET,
+);
 const appBaseUrl = (process.env.APP_BASE_URL || "http://localhost:5173").replace(
   /\/+$/,
   "",
@@ -1260,6 +1266,10 @@ const courseSchema = z.object({
     .regex(/^\d{2}:\d{2}$/)
     .nullable()
     .optional(),
+  termId: z.string().uuid().nullable().optional(),
+  credits: z.coerce.number().positive().max(60).optional(),
+  passingScore: z.coerce.number().min(0).max(20).optional(),
+  level: z.enum(["school", "faculty"]).optional(),
   studentIds: z.array(id).max(1000).default([]),
 });
 const sessionSchema = z.object({
@@ -2043,6 +2053,75 @@ app.post(
     }
 
     res.status(201).json(rows[0]);
+  }),
+);
+
+/* ------------------------ public transcript verify ------------------------ */
+// Registered before the API authentication middleware on purpose: a printed
+// transcript carries a QR that anyone may scan. It reveals only whether the
+// document is genuine, the student's name, the term and the issue date — never
+// any grade.
+app.get(
+  "/api/transcripts/verify/:code",
+  rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  asyncRoute(async (req, res) => {
+    const code = String(req.params.code || "").trim().toUpperCase();
+    const { rows } = await pool.query(
+      `SELECT tr.*, o.name AS organization_name
+         FROM transcripts tr
+         JOIN organizations o ON o.id = tr.organization_id
+        WHERE tr.verification_code = $1`,
+      [code],
+    );
+    const row = rows[0];
+    if (!row)
+      return res.status(404).json({
+        valid: false,
+        message: "کارنامه‌ای با این کد پیدا نشد.",
+      });
+    const valid = verifyPayload(row.payload, row.signature, transcriptSigningKey);
+    const payload = row.payload || {};
+    res.json({
+      valid,
+      organization: row.organization_name,
+      studentName: payload.student?.fullName || null,
+      studentNumber: payload.student?.studentNumber || null,
+      term: payload.term?.title || null,
+      issuedAt: row.issued_at,
+      message: valid
+        ? "این کارنامه معتبر و بدون تغییر است."
+        : "امضای این کارنامه معتبر نیست.",
+    });
+  }),
+);
+
+// QR image for a printed transcript. Public like the verification endpoint.
+app.get(
+  "/api/transcripts/qr/:code",
+  rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  asyncRoute(async (req, res) => {
+    const code = String(req.params.code || "").trim().toUpperCase().slice(0, 64);
+    const base = (process.env.PUBLIC_APP_URL || appBaseUrl).replace(/\/+$/, "");
+    const target = `${base}/api/transcripts/verify/${encodeURIComponent(code)}`;
+    const buffer = await QRCode.toBuffer(target, {
+      type: "png",
+      width: 240,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    });
+    res.set("Content-Type", "image/png");
+    res.set("Cache-Control", "public, max-age=86400");
+    res.send(buffer);
   }),
 );
 
@@ -4538,7 +4617,7 @@ app.get(
           params,
         ),
         pool.query(
-          `SELECT c.id, c.code, c.title, c.teacher_name AS "teacherName", c.teacher_user_id AS "teacherUserId", c.room, c.weekday, to_char(c.start_time,'HH24:MI') AS "startTime", to_char(c.end_time,'HH24:MI') AS "endTime", COALESCE(array_agg(cs.student_id) FILTER (WHERE cs.student_id IS NOT NULL), '{}') AS "studentIds" FROM courses c LEFT JOIN course_students cs ON cs.course_id=c.id${courseRosterScope} WHERE c.organization_id=$1${courseScope} GROUP BY c.id ORDER BY c.title`,
+          `SELECT c.id, c.code, c.title, c.teacher_name AS "teacherName", c.teacher_user_id AS "teacherUserId", c.room, c.weekday, to_char(c.start_time,'HH24:MI') AS "startTime", to_char(c.end_time,'HH24:MI') AS "endTime", c.term_id AS "termId", c.credits, c.passing_score AS "passingScore", c.level, COALESCE(array_agg(cs.student_id) FILTER (WHERE cs.student_id IS NOT NULL), '{}') AS "studentIds" FROM courses c LEFT JOIN course_students cs ON cs.course_id=c.id${courseRosterScope} WHERE c.organization_id=$1${courseScope} GROUP BY c.id ORDER BY c.title`,
           params,
         ),
         pool.query(
@@ -5327,8 +5406,16 @@ app.post(
     const c = req.body;
     const teacher = await resolveCourseTeacher(req, c.teacherId, c.teacherName);
     const course = await withTransaction(async (client) => {
+      if (c.termId) {
+        const { rows: terms } = await client.query(
+          `SELECT id FROM academic_terms WHERE id = $1 AND organization_id = $2`,
+          [c.termId, req.user.org],
+        );
+        if (!terms[0])
+          throw Object.assign(new Error("ترم انتخابی معتبر نیست."), { status: 422 });
+      }
       const { rows } = await client.query(
-        `INSERT INTO courses (organization_id,code,title,teacher_name,teacher_user_id,room,weekday,start_time,end_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, code, title`,
+        `INSERT INTO courses (organization_id,code,title,teacher_name,teacher_user_id,room,weekday,start_time,end_time,term_id,credits,passing_score,level) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, code, title`,
         [
           req.user.org,
           c.code,
@@ -5339,6 +5426,10 @@ app.post(
           c.weekday || null,
           c.startTime || null,
           c.endTime || null,
+          c.termId || null,
+          c.credits ?? 3,
+          c.passingScore ?? 10,
+          c.level || "faculty",
         ],
       );
       if (c.studentIds.length)
@@ -5378,6 +5469,14 @@ app.patch(
       c.teacherName = teacher.name;
       c.teacherId = teacher.id;
     }
+    if (c.termId) {
+      const { rows: termRows } = await pool.query(
+        `SELECT id FROM academic_terms WHERE id = $1 AND organization_id = $2`,
+        [c.termId, req.user.org],
+      );
+      if (!termRows[0])
+        throw Object.assign(new Error("ترم انتخابی معتبر نیست."), { status: 422 });
+    }
     const fields = {
       code: "code",
       title: "title",
@@ -5387,6 +5486,10 @@ app.patch(
       weekday: "weekday",
       startTime: "start_time",
       endTime: "end_time",
+      termId: "term_id",
+      credits: "credits",
+      passingScore: "passing_score",
+      level: "level",
     };
     const changes = Object.entries(c).filter(([key]) => fields[key]);
     const course = await withTransaction(async (client) => {
@@ -10078,6 +10181,23 @@ app.get(
     res.json({ reports: rows });
   }),
 );
+
+/* ------------------------- grades & transcripts API ----------------------- */
+registerGradeRoutes(app, {
+  pool,
+  withTransaction,
+  audit,
+  authorize,
+  asyncRoute,
+  validate,
+  z,
+  findStudentByUserId,
+  notifyUsers,
+  adminUserIds,
+  studentUserIds,
+  signingKey: transcriptSigningKey,
+  publicBaseUrl: appBaseUrl,
+});
 
 app.use((error, _req, res, _next) => {
   const status =

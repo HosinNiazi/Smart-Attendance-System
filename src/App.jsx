@@ -138,6 +138,11 @@ const LiveClass = lazyNamed(loadPhase2, "LiveClass");
 const TrendAnalysis = lazyNamed(loadPhase2, "TrendAnalysis");
 
 const Staff = lazyNamed(() => import("./components/Staff.jsx"), "Staff");
+const loadGrades = () => import("./components/Grades.jsx");
+const Gradebook = lazyNamed(loadGrades, "Gradebook");
+const GradeApprovals = lazyNamed(loadGrades, "GradeApprovals");
+const GradeAnalytics = lazyNamed(loadGrades, "GradeAnalytics");
+const AcademicTerms = lazyNamed(loadGrades, "AcademicTerms");
 const Exams = lazyNamed(() => import("./components/Exams.jsx"), "Exams");
 const FaceEvents = lazyNamed(
   () => import("./components/FaceEvents.jsx"),
@@ -186,6 +191,15 @@ const navGroups = [
     ],
   },
   {
+    title: "ارزیابی تحصیلی",
+    items: [
+      { id: "gradebook", label: "ثبت نمرات", icon: "bi-clipboard-data" },
+      { id: "grade-approvals", label: "تأیید نمرات", icon: "bi-patch-check" },
+      { id: "grade-analytics", label: "تحلیل نمرات", icon: "bi-graph-up" },
+      { id: "terms", label: "ترم‌های تحصیلی", icon: "bi-calendar-range" },
+    ],
+  },
+  {
     title: "درخواست‌ها",
     items: [
       { id: "leave-requests", label: "مرخصی و توجیه", icon: "bi-calendar2-check" },
@@ -230,6 +244,8 @@ const ROLE_PERMISSIONS = {
     "class-live",
     "trends",
     "reports",
+    "gradebook",
+    "grade-analytics",
     "profile",
     "support",
   ]),
@@ -253,6 +269,10 @@ const PAGE_PERMISSIONS = {
   "class-live": "attendance.live.view",
   trends: "attendance.trends.view",
   reports: "reports.view",
+  gradebook: "grades.manage",
+  "grade-approvals": "grades.approve",
+  "grade-analytics": "analytics.grades.view",
+  terms: "courses.manage",
   "leave-requests": "leave.view",
   objections: "objections.view",
   profile: "profile.view",
@@ -4608,6 +4628,12 @@ export default function App() {
               notify={notify}
             />
           )}
+          {active === "gradebook" && (
+            <Gradebook courses={courses} notify={notify} />
+          )}
+          {active === "grade-approvals" && <GradeApprovals notify={notify} />}
+          {active === "grade-analytics" && <GradeAnalytics notify={notify} />}
+          {active === "terms" && <AcademicTerms notify={notify} courses={courses} />}
           {active === "manual" && (
             <ManualAttendance
               attendance={filteredAttendance}

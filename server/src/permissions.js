@@ -56,6 +56,12 @@ export const PERMISSIONS = [
   "attendance.live.manage",
   "attendance.trends.view",
   "reports.view",
+  "grades.view",
+  "grades.manage",
+  "grades.approve",
+  "grades.publish",
+  "transcripts.view",
+  "analytics.grades.view",
   "leave.view",
   "leave.manage",
   "objections.view",
@@ -185,6 +191,25 @@ export function permissionForRequest(method, rawPath) {
   }
 
   if (path.startsWith("/api/analytics")) return "attendance.trends.view";
+
+  if (path.startsWith("/api/academic-terms"))
+    return isRead ? "courses.view" : "courses.manage";
+
+  if (path.startsWith("/api/grades/analytics")) return "analytics.grades.view";
+  if (path.startsWith("/api/grades")) {
+    if (
+      path.endsWith("/approve") ||
+      path.endsWith("/reject") ||
+      path.endsWith("/request-change")
+    )
+      return "grades.approve";
+    if (path.endsWith("/publish")) return "grades.publish";
+    return isRead ? "grades.view" : "grades.manage";
+  }
+
+  // Public transcript verification is intentionally unauthenticated.
+  if (path.startsWith("/api/transcripts/verify/")) return null;
+  if (path.startsWith("/api/transcripts")) return "transcripts.view";
 
   if (path.startsWith("/api/exams")) {
     if (path.endsWith("/analysis") || path.endsWith("/reports"))

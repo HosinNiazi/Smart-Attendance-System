@@ -507,6 +507,98 @@ export function reportExamQuestion(attemptId, payload) {
   });
 }
 
+// ---- grades & transcripts ----
+export function fetchAcademicTerms() {
+  return api('/academic-terms');
+}
+export function createAcademicTerm(payload) {
+  return api('/academic-terms', { method: 'POST', body: JSON.stringify(payload) });
+}
+export function updateAcademicTerm(termId, payload) {
+  return api(`/academic-terms/${termId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+export function fetchGradeSheetByCourse(courseId) {
+  return api(`/grades/sheets/by-course/${courseId}`);
+}
+export function saveGradeItems(courseId, items) {
+  return api('/grades/items', {
+    method: 'PUT',
+    body: JSON.stringify({ courseId, items }),
+  });
+}
+export function fetchGradeSheets(params = {}) {
+  return api(withQuery('/grades/sheets', params));
+}
+export function fetchPendingGradeSheets() {
+  return api('/grades/pending');
+}
+export function fetchGradeSheet(sheetId) {
+  return api(`/grades/sheets/${sheetId}`);
+}
+export function saveGradeScores(sheetId, scores) {
+  return api(`/grades/sheets/${sheetId}/scores`, {
+    method: 'PUT',
+    body: JSON.stringify({ scores }),
+  });
+}
+export function acknowledgeGradeChange(sheetId) {
+  return api(`/grades/sheets/${sheetId}/acknowledge-change`, { method: 'POST' });
+}
+export function submitGradeSheet(sheetId) {
+  return api(`/grades/sheets/${sheetId}/submit`, { method: 'POST' });
+}
+export function approveGradeSheet(sheetId) {
+  return api(`/grades/sheets/${sheetId}/approve`, { method: 'POST' });
+}
+export function rejectGradeSheet(sheetId, reason) {
+  return api(`/grades/sheets/${sheetId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+export function requestGradeChange(sheetId, reason) {
+  return api(`/grades/sheets/${sheetId}/request-change`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+export function publishGradeSheet(sheetId) {
+  return api(`/grades/sheets/${sheetId}/publish`, { method: 'POST' });
+}
+export function importExamScores(sheetId, examId, itemId) {
+  return api(`/grades/sheets/${sheetId}/import-exam`, {
+    method: 'POST',
+    body: JSON.stringify({ examId, itemId }),
+  });
+}
+export function confirmExamScores(sheetId, itemId) {
+  return api(`/grades/sheets/${sheetId}/confirm-exam`, {
+    method: 'POST',
+    body: JSON.stringify({ itemId }),
+  });
+}
+export function fetchGradeAnalytics(params = {}) {
+  return api(withQuery('/grades/analytics', params));
+}
+export function fetchMyTranscriptTerms() {
+  return api('/transcripts/mine');
+}
+export function fetchMyTranscript(termId) {
+  return api(`/transcripts/mine/${termId}`);
+}
+export function fetchStudentTranscript(studentId, termId) {
+  return api(withQuery(`/transcripts/student/${studentId}`, { termId }));
+}
+export function fetchMyGradeAnalysis() {
+  return api('/transcripts/me/analysis');
+}
+export function verifyTranscript(code) {
+  return api(`/transcripts/verify/${encodeURIComponent(code)}`);
+}
+
 // ---- platform (super admin) ----
 // The control-plane token lives in its own storage key so "entering" a faculty
 // never destroys the platform session. The impersonation token replaces the

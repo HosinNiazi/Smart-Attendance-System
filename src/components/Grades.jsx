@@ -1,0 +1,1475 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Icon } from "./shared.jsx";
+import {
+  acknowledgeGradeChange,
+  approveGradeSheet,
+  confirmExamScores,
+  createAcademicTerm,
+  fetchAcademicTerms,
+  fetchGradeAnalytics,
+  fetchGradeSheet,
+  fetchGradeSheetByCourse,
+  fetchGradeSheets,
+  fetchMyGradeAnalysis,
+  fetchMyTranscript,
+  fetchMyTranscriptTerms,
+  importExamScores,
+  publishGradeSheet,
+  rejectGradeSheet,
+  requestGradeChange,
+  saveGradeItems,
+  saveGradeScores,
+  submitGradeSheet,
+  updateAcademicTerm,
+  updateCourse,
+} from "../api/client.js";
+
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+
+const STATUS_LABELS = {
+  draft: "پیش‌نویس",
+  submitted: "در انتظار تأیید",
+  approved: "تأییدشده",
+  rejected: "نیازمند اصلاح",
+  published: "منتشرشده",
+};
+
+const STATUS_TONES = {
+  draft: "muted",
+  submitted: "warning",
+  approved: "info",
+  rejected: "danger",
+  published: "success",
+};
+
+const KIND_LABELS = {
+  midterm: "میان‌ترم",
+  final: "پایان‌ترم",
+  project: "پروژه",
+  homework: "تمرین",
+  quiz: "آزمون",
+  lab: "آزمایشگاه",
+  participation: "مشارکت",
+  other: "سایر",
+};
+
+function faNum(value, digits = 2) {
+  if (value === null || value === undefined || value === "") return "—";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  return number.toLocaleString("fa-IR", { maximumFractionDigits: digits });
+}
+
+function faDate(value) {
+  if (!value) return "—";
+  try {
+    return new Date(value).toLocaleDateString("fa-IR");
+  } catch {
+    return "—";
+  }
+}
+
+function statusBadge(status) {
+  return (
+    <span className={`grade-status grade-status-${STATUS_TONES[status] || "muted"}`}>
+      {STATUS_LABELS[status] || status}
+    </span>
+  );
+}
+
+function computeAverage(items, scoreMap) {
+  let total = 0;
+  let weight = 0;
+  let missing = 0;
+  for (const item of items) {
+    const score = scoreMap[item.id];
+    if (score === null || score === undefined || score === "") {
+      missing += 1;
+      continue;
+    }
+    total += (Number(score) / Number(item.maxScore)) * 20 * (Number(item.weight) / 100);
+    weight += Number(item.weight);
+  }
+  return {
+    average: missing === 0 && items.length && Math.abs(weight - 100) < 0.01 ? Math.round(total * 100) / 100 : null,
+    partial: weight > 0 ? Math.round((total * 100) / weight * 100) / 100 : null,
+    missing,
+  };
+}
+
+function BarChart({ buckets = [] }) {
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.count));
+  return (
+    <div className="grade-bars" aria-hidden="true">
+      {buckets.map((bucket) => (
+        <div className="grade-bar" key={`${bucket.from}`}>
+          <span style={{ height: `${(bucket.count / max) * 100}%` }} title={`${bucket.count}`} />
+          <small>{bucket.from}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RiskBadge({ risk }) {
+  if (!risk) return null;
+  return (
+    <span className={`grade-risk grade-risk-${risk.level}`}>
+      ریسک {risk.label} ({faNum(risk.score, 0)})
+    </span>
+  );
+}
+
+/* ------------------------------- term setup ------------------------------- */
+
+export function AcademicTerms({ notify, courses = [] }) {
+  const [terms, setTerms] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState({
+    code: "",
+    title: "",
+    level: "faculty",
+    isCurrent: false,
+  });
+  const [assign, setAssign] = useState({
+    courseId: "",
+    termId: "",
+    credits: 3,
+    passingScore: 10,
+  });
+
+  async function load() {
+    setLoading(true);
+    try {
+      const data = await fetchAcademicTerms();
+      setTerms(data.terms || []);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری ترم‌ها انجام نشد.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    try {
+      await createAcademicTerm({
+        code: form.code,
+        title: form.title,
+        level: form.level,
+        isCurrent: form.isCurrent,
+      });
+      notify?.("ترم تحصیلی ثبت شد.");
+      setForm({ code: "", title: "", level: form.level, isCurrent: false });
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ثبت ترم انجام نشد.");
+    }
+  }
+
+  async function toggle(term, patch) {
+    try {
+      await updateAcademicTerm(term.id, patch);
+      await load();
+    } catch (error) {
+      notify?.(error.message || "به‌روزرسانی ترم انجام نشد.");
+    }
+  }
+
+  async function assignCourse(event) {
+    event.preventDefault();
+    if (!assign.courseId || !assign.termId) {
+      notify?.("درس و ترم را انتخاب کنید.");
+      return;
+    }
+    try {
+      await updateCourse(assign.courseId, {
+        termId: assign.termId,
+        credits: Number(assign.credits),
+        passingScore: Number(assign.passingScore),
+      });
+      notify?.("درس به ترم متصل شد.");
+    } catch (error) {
+      notify?.(error.message || "اتصال درس به ترم انجام نشد.");
+    }
+  }
+
+  return (
+    <div className="grades-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> تقویم آموزشی</span>
+          <h1>ترم‌های تحصیلی</h1>
+          <p>هر درس به یک ترم متصل می‌شود تا کارنامهٔ چندترمی و معدل وزن‌دار درست محاسبه شود.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-calendar-range" /></span>
+      </header>
+
+      <form className="content-card grade-term-form" onSubmit={submit}>
+        <label className="form-label">
+          کد ترم
+          <input
+            className="form-control"
+            value={form.code}
+            onChange={(event) => setForm({ ...form, code: event.target.value })}
+            placeholder="مثال: 1404-1"
+            required
+          />
+        </label>
+        <label className="form-label">
+          عنوان ترم
+          <input
+            className="form-control"
+            value={form.title}
+            onChange={(event) => setForm({ ...form, title: event.target.value })}
+            placeholder="نیم‌سال اول ۱۴۰۴-۱۴۰۵"
+            required
+          />
+        </label>
+        <label className="form-label">
+          سطح
+          <select
+            className="form-select"
+            value={form.level}
+            onChange={(event) => setForm({ ...form, level: event.target.value })}
+          >
+            <option value="faculty">دانشکده / دانشگاه</option>
+            <option value="school">مدرسه</option>
+          </select>
+        </label>
+        <label className="grade-check">
+          <input
+            type="checkbox"
+            checked={form.isCurrent}
+            onChange={(event) => setForm({ ...form, isCurrent: event.target.checked })}
+          />
+          ترم جاری
+        </label>
+        <button className="btn btn-primary" type="submit">
+          <Icon name="bi-plus-lg" /> افزودن ترم
+        </button>
+      </form>
+
+      <section className="content-card">
+        <div className="grade-section-head">
+          <h2>ترم‌های ثبت‌شده</h2>
+          <small>{faNum(terms.length, 0)} ترم</small>
+        </div>
+        {loading ? (
+          <p className="grade-empty">در حال بارگذاری…</p>
+        ) : terms.length === 0 ? (
+          <p className="grade-empty">هنوز ترمی ثبت نشده است.</p>
+        ) : (
+          <div className="grade-table-wrap">
+            <table className="grade-table">
+              <thead>
+                <tr>
+                  <th>کد</th>
+                  <th>عنوان</th>
+                  <th>سطح</th>
+                  <th>وضعیت</th>
+                  <th>اقدام</th>
+                </tr>
+              </thead>
+              <tbody>
+                {terms.map((term) => (
+                  <tr key={term.id}>
+                    <td>{term.code}</td>
+                    <td>{term.title}</td>
+                    <td>{term.level === "school" ? "مدرسه" : "دانشکده"}</td>
+                    <td>
+                      {term.isCurrent ? "جاری" : "—"}
+                      {term.isClosed ? " / بسته" : ""}
+                    </td>
+                    <td className="grade-row-actions">
+                      <button
+                        type="button"
+                        className="btn btn-light-outline btn-sm"
+                        onClick={() => toggle(term, { isCurrent: !term.isCurrent })}
+                      >
+                        {term.isCurrent ? "لغو جاری" : "تعیین جاری"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-light-outline btn-sm"
+                        onClick={() => toggle(term, { isClosed: !term.isClosed })}
+                      >
+                        {term.isClosed ? "بازکردن" : "بستن"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="content-card">
+        <div className="grade-section-head">
+          <h2>اتصال درس به ترم</h2>
+          <small>برای کارنامه، هر درس باید ترم و واحد داشته باشد.</small>
+        </div>
+        <form className="grade-term-form" onSubmit={assignCourse}>
+          <label className="form-label">
+            درس
+            <select
+              className="form-select"
+              value={assign.courseId}
+              onChange={(event) => {
+                const course = courses.find((item) => item.databaseId === event.target.value);
+                setAssign({
+                  ...assign,
+                  courseId: event.target.value,
+                  credits: course?.credits ?? 3,
+                  passingScore: course?.passingScore ?? 10,
+                  termId: course?.termId || assign.termId,
+                });
+              }}
+            >
+              <option value="">انتخاب درس…</option>
+              {courses.filter((course) => course.databaseId).map((course) => (
+                <option key={course.databaseId} value={course.databaseId}>
+                  {course.title} {course.termId ? "(متصل)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-label">
+            ترم
+            <select
+              className="form-select"
+              value={assign.termId}
+              onChange={(event) => setAssign({ ...assign, termId: event.target.value })}
+            >
+              <option value="">انتخاب ترم…</option>
+              {terms.map((term) => (
+                <option key={term.id} value={term.id}>{term.title}</option>
+              ))}
+            </select>
+          </label>
+          <label className="form-label">
+            واحد
+            <input
+              type="number"
+              min="0.5"
+              step="0.5"
+              className="form-control"
+              value={assign.credits}
+              onChange={(event) => setAssign({ ...assign, credits: event.target.value })}
+            />
+          </label>
+          <label className="form-label">
+            حد قبولی
+            <input
+              type="number"
+              min="0"
+              max="20"
+              step="0.25"
+              className="form-control"
+              value={assign.passingScore}
+              onChange={(event) => setAssign({ ...assign, passingScore: event.target.value })}
+            />
+          </label>
+          <button className="btn btn-primary" type="submit">
+            <Icon name="bi-link-45deg" /> اتصال
+          </button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+/* -------------------------------- gradebook ------------------------------- */
+
+export function Gradebook({ courses = [], notify }) {
+  const courseOptions = courses.filter((course) => course.databaseId);
+  const [courseId, setCourseId] = useState(courseOptions[0]?.databaseId || "");
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [draft, setDraft] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [itemEditor, setItemEditor] = useState(false);
+  const [itemRows, setItemRows] = useState([]);
+  const [importItem, setImportItem] = useState("");
+  const [importExam, setImportExam] = useState("");
+
+  const items = data?.items || [];
+  const students = data?.students || [];
+  const sheet = data?.sheet;
+
+  async function load(targetId = courseId) {
+    if (!targetId) return;
+    setLoading(true);
+    try {
+      const result = await fetchGradeSheetByCourse(targetId);
+      setData(result);
+      const next = {};
+      for (const score of result.scores || []) {
+        next[`${score.studentId}:${score.itemId}`] = String(score.score);
+      }
+      setDraft(next);
+      setItemRows(result.items || []);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری برگهٔ نمره انجام نشد.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (courseId) load(courseId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId]);
+
+  const computed = useMemo(() => {
+    const map = {};
+    for (const student of students) {
+      const scores = {};
+      for (const item of items) {
+        const value = draft[`${student.id}:${item.id}`];
+        if (value !== undefined && value !== "") scores[item.id] = Number(value);
+      }
+      map[student.id] = computeAverage(items, scores);
+    }
+    return map;
+  }, [students, items, draft]);
+
+  const locked = sheet && !["draft", "rejected"].includes(sheet.status);
+
+  async function persistScores() {
+    if (!sheet) return;
+    const scores = [];
+    for (const [key, value] of Object.entries(draft)) {
+      if (value === "" || value === undefined) continue;
+      const [studentId, itemId] = key.split(":");
+      scores.push({ studentId, itemId, score: Number(value) });
+    }
+    if (!scores.length) {
+      notify?.("نمره‌ای برای ذخیره وجود ندارد.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveGradeScores(sheet.id, scores);
+      notify?.("نمرات ذخیره شد.");
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ذخیرهٔ نمرات انجام نشد.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitSheet() {
+    if (!sheet) return;
+    if (!window.confirm("پس از ارسال، ویرایش نمره تا تأیید یا درخواست مدیر ممکن نیست. ادامه می‌دهید؟"))
+      return;
+    try {
+      await submitGradeSheet(sheet.id);
+      notify?.("برگه برای تأیید مدیر ارسال شد.");
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ارسال برگه انجام نشد.");
+    }
+  }
+
+  async function ackChange() {
+    try {
+      await acknowledgeGradeChange(sheet.id);
+      notify?.("تغییر درخواستی مدیر تأیید شد؛ اکنون می‌توانید نمرات را اصلاح کنید.");
+      await load();
+    } catch (error) {
+      notify?.(error.message || "تأیید درخواست انجام نشد.");
+    }
+  }
+
+  async function persistItems() {
+    if (!courseId) return;
+    try {
+      await saveGradeItems(
+        courseId,
+        itemRows.map((item, index) => ({
+          ...(item.id ? { id: item.id } : {}),
+          title: item.title,
+          kind: item.kind,
+          weight: Number(item.weight),
+          maxScore: Number(item.maxScore),
+          source: item.source || "manual",
+          examId: item.examId || null,
+          position: index + 1,
+        })),
+      );
+      notify?.("مؤلفه‌های نمره ذخیره شد.");
+      setItemEditor(false);
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ذخیرهٔ مؤلفه‌ها انجام نشد.");
+    }
+  }
+
+  function addItem() {
+    setItemRows((current) => [
+      ...current,
+      { title: "", kind: "other", weight: 10, maxScore: 20, source: "manual" },
+    ]);
+  }
+
+  async function runImport() {
+    if (!importExam || !importItem) {
+      notify?.("آزمون و مؤلفهٔ مقصد را انتخاب کنید.");
+      return;
+    }
+    try {
+      const result = await importExamScores(sheet.id, importExam, importItem);
+      notify?.(`${faNum(result.imported, 0)} نمرهٔ آزمون وارد شد؛ آن را بررسی و تأیید کنید.`);
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ورود نمرهٔ آزمون انجام نشد.");
+    }
+  }
+
+  async function confirmExam() {
+    if (!importItem) return;
+    try {
+      const result = await confirmExamScores(sheet.id, importItem);
+      notify?.(`${faNum(result.confirmed, 0)} نمرهٔ آزمون تأیید شد.`);
+      await load();
+    } catch (error) {
+      notify?.(error.message || "تأیید نمرات آزمون انجام نشد.");
+    }
+  }
+
+  const totalWeight = itemRows.reduce((sum, item) => sum + Number(item.weight || 0), 0);
+
+  return (
+    <div className="grades-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> ارزیابی تحصیلی</span>
+          <h1>ثبت نمرات</h1>
+          <p>مؤلفه‌های وزن‌دار را تعریف کنید، نمرهٔ همهٔ دانشجویان را ثبت و سپس برای تأیید مدیر ارسال کنید.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-clipboard-data" /></span>
+      </header>
+
+      <section className="content-card grade-toolbar">
+        <label className="form-label">
+          درس
+          <select
+            className="form-select"
+            value={courseId}
+            onChange={(event) => setCourseId(event.target.value)}
+          >
+            <option value="">انتخاب درس…</option>
+            {courseOptions.map((course) => (
+              <option key={course.databaseId} value={course.databaseId}>
+                {course.title} — {course.termId ? "ترم‌دار" : "بدون ترم"}
+              </option>
+            ))}
+          </select>
+        </label>
+        {sheet && (
+          <div className="grade-toolbar-meta">
+            {statusBadge(sheet.status)}
+            <small>نسخهٔ {faNum(sheet.version, 0)}</small>
+            {sheet.publishedAt && <small>انتشار: {faDate(sheet.publishedAt)}</small>}
+          </div>
+        )}
+        <div className="grade-toolbar-actions">
+          <button className="btn btn-light-outline" type="button" onClick={() => setItemEditor((v) => !v)} disabled={!sheet || locked}>
+            <Icon name="bi-sliders" /> مؤلفه‌ها
+          </button>
+          <button className="btn btn-light-outline" type="button" onClick={() => load()} disabled={!sheet}>
+            <Icon name="bi-arrow-clockwise" /> بازخوانی
+          </button>
+        </div>
+      </section>
+
+      {sheet?.changeRequest && (
+        <section className="content-card grade-alert grade-alert-warning">
+          <div>
+            <strong>درخواست تغییر از سوی مدیر</strong>
+            <p>{sheet.changeRequest}</p>
+            <small>زمان: {faDate(sheet.changeRequestedAt)}</small>
+          </div>
+          {sheet.teacherChangeAckAt ? (
+            <span className="grade-ack">این درخواست تأیید شده است.</span>
+          ) : (
+            <button className="btn btn-primary" type="button" onClick={ackChange}>
+              <Icon name="bi-check2-circle" /> مطالعه کردم و تأیید می‌کنم
+            </button>
+          )}
+        </section>
+      )}
+
+      {sheet?.rejectionReason && (
+        <section className="content-card grade-alert grade-alert-danger">
+          <strong>برگه رد شده است</strong>
+          <p>{sheet.rejectionReason}</p>
+        </section>
+      )}
+
+      {itemEditor && (
+        <section className="content-card">
+          <div className="grade-section-head">
+            <h2>مؤلفه‌های نمره</h2>
+            <small className={Math.abs(totalWeight - 100) > 0.01 ? "grade-weight-bad" : "grade-weight-ok"}>
+              مجموع وزن: {faNum(totalWeight)}٪
+            </small>
+          </div>
+          <div className="grade-table-wrap">
+            <table className="grade-table">
+              <thead>
+                <tr>
+                  <th>عنوان</th>
+                  <th>نوع</th>
+                  <th>وزن (٪)</th>
+                  <th>حداکثر نمره</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {itemRows.map((item, index) => (
+                  <tr key={item.id || `new-${index}`}>
+                    <td>
+                      <input
+                        className="form-control"
+                        value={item.title}
+                        onChange={(event) => {
+                          const next = [...itemRows];
+                          next[index] = { ...next[index], title: event.target.value };
+                          setItemRows(next);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="form-select"
+                        value={item.kind}
+                        onChange={(event) => {
+                          const next = [...itemRows];
+                          next[index] = { ...next[index], kind: event.target.value };
+                          setItemRows(next);
+                        }}
+                      >
+                        {Object.entries(KIND_LABELS).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.01"
+                        className="form-control"
+                        value={item.weight}
+                        onChange={(event) => {
+                          const next = [...itemRows];
+                          next[index] = { ...next[index], weight: event.target.value };
+                          setItemRows(next);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        className="form-control"
+                        value={item.maxScore}
+                        onChange={(event) => {
+                          const next = [...itemRows];
+                          next[index] = { ...next[index], maxScore: event.target.value };
+                          setItemRows(next);
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <button
+                        className="icon-button"
+                        type="button"
+                        aria-label="حذف مؤلفه"
+                        onClick={() => setItemRows(itemRows.filter((_, i) => i !== index))}
+                      >
+                        <Icon name="bi-trash" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="grade-toolbar-actions">
+            <button className="btn btn-light-outline" type="button" onClick={addItem}>
+              <Icon name="bi-plus-lg" /> افزودن مؤلفه
+            </button>
+            <button className="btn btn-primary" type="button" onClick={persistItems}>
+              <Icon name="bi-save" /> ذخیرهٔ مؤلفه‌ها
+            </button>
+          </div>
+        </section>
+      )}
+
+      {loading ? (
+        <p className="grade-empty">در حال بارگذاری برگه…</p>
+      ) : !sheet ? (
+        <p className="grade-empty">برای شروع یک درس انتخاب کنید.</p>
+      ) : (
+        <>
+          {items.length > 0 && data?.exams?.length > 0 && !locked && (
+            <section className="content-card grade-import">
+              <strong><Icon name="bi-journal-check" /> ورود خودکار نمرهٔ آزمون</strong>
+              <div className="grade-import-row">
+                <select className="form-select" value={importExam} onChange={(e) => setImportExam(e.target.value)}>
+                  <option value="">انتخاب آزمون…</option>
+                  {data.exams.map((exam) => (
+                    <option key={exam.id} value={exam.id}>{exam.title}</option>
+                  ))}
+                </select>
+                <select className="form-select" value={importItem} onChange={(e) => setImportItem(e.target.value)}>
+                  <option value="">مؤلفهٔ مقصد…</option>
+                  {items.map((item) => (
+                    <option key={item.id} value={item.id}>{item.title}</option>
+                  ))}
+                </select>
+                <button className="btn btn-light-outline" type="button" onClick={runImport}>
+                  <Icon name="bi-download" /> وارد کردن
+                </button>
+                <button className="btn btn-light-outline" type="button" onClick={confirmExam} disabled={!importItem}>
+                  <Icon name="bi-check2-all" /> تأیید نمرات آزمون
+                </button>
+              </div>
+              <small>نمرهٔ آزمون به‌صورت رسمی نیست تا وقتی شما آن را تأیید کنید.</small>
+            </section>
+          )}
+
+          <section className="content-card">
+            <div className="grade-section-head">
+              <h2>ماتریس نمرات</h2>
+              <small>{faNum(students.length, 0)} دانشجو • {faNum(items.length, 0)} مؤلفه</small>
+            </div>
+            <div className="grade-table-wrap">
+              <table className="grade-table grade-score-table">
+                <thead>
+                  <tr>
+                    <th className="grade-sticky-col">دانشجو</th>
+                    {items.map((item) => (
+                      <th key={item.id}>
+                        {item.title}
+                        <small>{faNum(item.weight, 0)}٪</small>
+                      </th>
+                    ))}
+                    <th>نهایی</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {students.map((student) => {
+                    const result = computed[student.id] || {};
+                    return (
+                      <tr key={student.id}>
+                        <td className="grade-sticky-col">
+                          <strong>{student.fullName}</strong>
+                          <small>{student.studentNumber}</small>
+                        </td>
+                        {items.map((item) => {
+                          const key = `${student.id}:${item.id}`;
+                          const score = data.scores.find(
+                            (row) => row.studentId === student.id && row.itemId === item.id,
+                          );
+                          const unconfirmed = score && !score.confirmed;
+                          return (
+                            <td key={item.id} className={unconfirmed ? "grade-unconfirmed" : ""}>
+                              <input
+                                type="number"
+                                min="0"
+                                max={item.maxScore}
+                                step="0.25"
+                                className="form-control grade-score-input"
+                                value={draft[key] ?? ""}
+                                placeholder="تعیین‌نشده"
+                                disabled={locked}
+                                onChange={(event) => {
+                                  const value = event.target.value;
+                                  const clamped =
+                                    value === ""
+                                      ? ""
+                                      : String(Math.min(Number(item.maxScore), Math.max(0, Number(value))));
+                                  setDraft((current) => ({ ...current, [key]: clamped }));
+                                }}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td>
+                          <strong className={result.average === null ? "grade-pending" : ""}>
+                            {result.average === null ? "تعیین‌نشده" : faNum(result.average)}
+                          </strong>
+                          {result.missing > 0 && <small>{faNum(result.missing, 0)} باقی‌مانده</small>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="grade-toolbar-actions grade-submit-row">
+              <button className="btn btn-light-outline" type="button" onClick={persistScores} disabled={locked || saving}>
+                <Icon name="bi-save" /> {saving ? "در حال ذخیره…" : "ذخیرهٔ نمرات"}
+              </button>
+              <button className="btn btn-primary" type="button" onClick={submitSheet} disabled={locked}>
+                <Icon name="bi-send-check" /> ارسال برای تأیید مدیر
+              </button>
+              {locked && <small className="grade-lock-note">این برگه در وضعیت «{STATUS_LABELS[sheet.status]}» قفل است.</small>}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ approvals --------------------------------- */
+
+export function GradeApprovals({ notify }) {
+  const [sheets, setSheets] = useState([]);
+  const [target, setTarget] = useState(null);
+  const [data, setData] = useState(null);
+  const [reason, setReason] = useState("");
+  const [mode, setMode] = useState("");
+
+  async function load() {
+    try {
+      const result = await fetchGradeSheets();
+      setSheets(result.sheets || []);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری برگه‌ها انجام نشد.");
+    }
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function open(sheet) {
+    setTarget(sheet);
+    setMode("");
+    setReason("");
+    try {
+      const detail = await fetchGradeSheet(sheet.id);
+      setData(detail);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری جزئیات انجام نشد.");
+    }
+  }
+
+  async function run(action, override) {
+    const activeTarget = override || target;
+    if (!activeTarget) return;
+    try {
+      if (action === "approve") await approveGradeSheet(activeTarget.id);
+      else if (action === "reject") {
+        if (reason.trim().length < 5) {
+          notify?.("دلیل رد را بنویسید (حداقل ۵ نویسه).");
+          return;
+        }
+        await rejectGradeSheet(activeTarget.id, reason.trim());
+      } else if (action === "change") {
+        if (reason.trim().length < 5) {
+          notify?.("توضیح تغییر را بنویسید (حداقل ۵ نویسه).");
+          return;
+        }
+        await requestGradeChange(activeTarget.id, reason.trim());
+      } else if (action === "publish") {
+        if (!window.confirm("انتشار کارنامه نهایی و تغییرناپذیر می‌شود. ادامه می‌دهید؟")) return;
+        await publishGradeSheet(activeTarget.id);
+      }
+      notify?.("عملیات انجام شد.");
+      setMode("");
+      setReason("");
+      setTarget(null);
+      setData(null);
+      await load();
+    } catch (error) {
+      notify?.(error.message || "عملیات انجام نشد.");
+    }
+  }
+
+  const pending = sheets.filter((sheet) => sheet.status === "submitted");
+  const approved = sheets.filter((sheet) => sheet.status === "approved");
+
+  return (
+    <div className="grades-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> نظارت آموزشی</span>
+          <h1>تأیید نمرات</h1>
+          <p>برگه‌های ارسال‌شده را بررسی کنید. برای تغییر نمره، توضیح الزامی است و استاد باید آن را تأیید کند.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-patch-check" /></span>
+      </header>
+
+      {!target ? (
+        <>
+          <section className="content-card">
+            <div className="grade-section-head">
+              <h2>در انتظار تأیید</h2>
+              <small>{faNum(pending.length, 0)} برگه</small>
+            </div>
+            {pending.length === 0 ? (
+              <p className="grade-empty">برگه‌ای در انتظار تأیید نیست.</p>
+            ) : (
+              <div className="grade-sheet-list">
+                {pending.map((sheet) => (
+                  <button key={sheet.id} type="button" className="grade-sheet-item" onClick={() => open(sheet)}>
+                    <div>
+                      <strong>{sheet.courseTitle}</strong>
+                      <small>{sheet.teacherName} • {sheet.termTitle || "بدون ترم"}</small>
+                    </div>
+                    <span>{statusBadge(sheet.status)}</span>
+                    <Icon name="bi-chevron-left" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="content-card">
+            <div className="grade-section-head">
+              <h2>آمادهٔ انتشار</h2>
+              <small>{faNum(approved.length, 0)} برگه</small>
+            </div>
+            {approved.length === 0 ? (
+              <p className="grade-empty">برگهٔ تأییدشده‌ای در انتظار انتشار نیست.</p>
+            ) : (
+              <div className="grade-sheet-list">
+                {approved.map((sheet) => (
+                  <div key={sheet.id} className="grade-sheet-item grade-sheet-static">
+                    <div>
+                      <strong>{sheet.courseTitle}</strong>
+                      <small>{sheet.teacherName} • {sheet.termTitle || "بدون ترم"}</small>
+                    </div>
+                    <button className="btn btn-primary btn-sm" type="button" onClick={() => { setTarget(sheet); run("publish", sheet); }}>
+                      <Icon name="bi-broadcast" /> انتشار
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="content-card grade-review-head">
+            <div>
+              <button className="btn btn-light-outline btn-sm" type="button" onClick={() => { setTarget(null); setData(null); }}>
+                <Icon name="bi-arrow-right" /> بازگشت
+              </button>
+              <h2>{target.courseTitle}</h2>
+              <small>{target.teacherName} • {target.termTitle || "بدون ترم"} • {statusBadge(target.status)}</small>
+            </div>
+            <div className="grade-toolbar-actions">
+              {target.status === "submitted" && (
+                <>
+                  <button className="btn btn-primary" type="button" onClick={() => run("approve")}>
+                    <Icon name="bi-check2-circle" /> تأیید
+                  </button>
+                  <button className="btn btn-light-outline" type="button" onClick={() => setMode("change")}>
+                    <Icon name="bi-pencil-square" /> درخواست تغییر
+                  </button>
+                  <button className="btn btn-light-outline grade-danger" type="button" onClick={() => setMode("reject")}>
+                    <Icon name="bi-x-circle" /> رد
+                  </button>
+                </>
+              )}
+              {target.status === "approved" && (
+                <button className="btn btn-primary" type="button" onClick={() => run("publish")}>
+                  <Icon name="bi-broadcast" /> انتشار نهایی
+                </button>
+              )}
+            </div>
+          </section>
+
+          {(mode === "change" || mode === "reject") && (
+            <section className="content-card">
+              <label className="form-label">
+                {mode === "change" ? "توضیح تغییر مورد نظر (استاد باید آن را تأیید کند)" : "دلیل رد برگه"}
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </label>
+              <div className="grade-toolbar-actions">
+                <button className="btn btn-primary" type="button" onClick={() => run(mode)}>
+                  ثبت
+                </button>
+                <button className="btn btn-light-outline" type="button" onClick={() => setMode("")}>
+                  انصراف
+                </button>
+              </div>
+            </section>
+          )}
+
+          {data && (
+            <section className="content-card">
+              <div className="grade-table-wrap">
+                <table className="grade-table grade-score-table">
+                  <thead>
+                    <tr>
+                      <th className="grade-sticky-col">دانشجو</th>
+                      {data.items.map((item) => (
+                        <th key={item.id}>{item.title}<small>{faNum(item.weight, 0)}٪</small></th>
+                      ))}
+                      <th>نهایی</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.students.map((student) => {
+                      const result = data.computed.find((row) => row.studentId === student.id);
+                      return (
+                        <tr key={student.id}>
+                          <td className="grade-sticky-col">
+                            <strong>{student.fullName}</strong>
+                            <small>{student.studentNumber}</small>
+                          </td>
+                          {data.items.map((item) => {
+                            const score = data.scores.find(
+                              (row) => row.studentId === student.id && row.itemId === item.id,
+                            );
+                            return <td key={item.id}>{score ? faNum(score.score) : "تعیین‌نشده"}</td>;
+                          })}
+                          <td><strong>{result?.average === null || result?.average === undefined ? "تعیین‌نشده" : faNum(result.average)}</strong></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------- analytics -------------------------------- */
+
+export function GradeAnalytics({ notify }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [terms, setTerms] = useState([]);
+  const [termId, setTermId] = useState("");
+
+  async function load(selected = termId) {
+    setLoading(true);
+    try {
+      const result = await fetchGradeAnalytics(selected ? { termId: selected } : {});
+      setData(result);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری تحلیل انجام نشد.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    fetchAcademicTerms()
+      .then((result) => setTerms(result.terms || []))
+      .catch(() => {});
+    load("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="grades-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> تحلیل وضعیت</span>
+          <h1>تحلیل نمرات</h1>
+          <p>میانگین، نرخ قبولی، توزیع نمرات، ریسک تحصیلی و کیفیت مؤلفه‌ها را یک‌جا ببینید.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-graph-up" /></span>
+      </header>
+
+      <section className="content-card grade-toolbar">
+        <label className="form-label">
+          ترم
+          <select className="form-select" value={termId} onChange={(event) => { setTermId(event.target.value); load(event.target.value); }}>
+            <option value="">همهٔ ترم‌ها</option>
+            {terms.map((term) => (
+              <option key={term.id} value={term.id}>{term.title}</option>
+            ))}
+          </select>
+        </label>
+        <button className="btn btn-light-outline" type="button" onClick={() => load()}>
+          <Icon name="bi-arrow-clockwise" /> به‌روزرسانی
+        </button>
+      </section>
+
+      {loading ? (
+        <p className="grade-empty">در حال محاسبه…</p>
+      ) : !data || data.kpis.publishedSheets === 0 ? (
+        <p className="grade-empty">هنوز کارنامهٔ منتشرشده‌ای برای تحلیل وجود ندارد.</p>
+      ) : (
+        <>
+          <div className="grade-kpis">
+            <article><span>میانگین کل</span><strong>{faNum(data.kpis.overallAverage)}</strong></article>
+            <article><span>نرخ قبولی</span><strong>{faNum(data.kpis.overallPassRate)}٪</strong></article>
+            <article><span>دانشجویان</span><strong>{faNum(data.kpis.students, 0)}</strong></article>
+            <article><span>برگهٔ منتشرشده</span><strong>{faNum(data.kpis.publishedSheets, 0)}</strong></article>
+            <article><span>در انتظار تأیید</span><strong>{faNum(data.kpis.pendingSheets, 0)}</strong></article>
+          </div>
+
+          <section className="content-card">
+            <div className="grade-section-head"><h2>وضعیت درس‌ها</h2></div>
+            <div className="grade-table-wrap">
+              <table className="grade-table">
+                <thead>
+                  <tr><th>درس</th><th>استاد</th><th>میانگین</th><th>میانه</th><th>نرخ قبولی</th><th>تعداد</th><th>توزیع</th></tr>
+                </thead>
+                <tbody>
+                  {data.courses.map((course) => (
+                    <tr key={course.sheetId}>
+                      <td>{course.title}</td>
+                      <td>{course.teacherName}</td>
+                      <td>{faNum(course.average)}</td>
+                      <td>{faNum(course.median)}</td>
+                      <td>{faNum(course.passRate)}٪</td>
+                      <td>{faNum(course.count, 0)}</td>
+                      <td><BarChart buckets={course.histogram} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="content-card">
+            <div className="grade-section-head">
+              <h2>ریسک تحصیلی دانشجویان</h2>
+              <small>کم {faNum(data.risks.low, 0)} • متوسط {faNum(data.risks.medium, 0)} • زیاد {faNum(data.risks.high, 0)} • بحرانی {faNum(data.risks.critical, 0)}</small>
+            </div>
+            <div className="grade-table-wrap">
+              <table className="grade-table">
+                <thead>
+                  <tr><th>دانشجو</th><th>معدل</th><th>واحد گذرانده</th><th>صدک</th><th>ریسک</th><th>دلیل</th></tr>
+                </thead>
+                <tbody>
+                  {[...data.students].sort((a, b) => b.risk.score - a.risk.score).map((student) => (
+                    <tr key={student.studentId}>
+                      <td><strong>{student.fullName}</strong><small>{student.studentNumber}</small></td>
+                      <td>{faNum(student.gpa)}</td>
+                      <td>{faNum(student.passedCredits)}</td>
+                      <td>{faNum(student.percentile)}٪</td>
+                      <td><RiskBadge risk={student.risk} /></td>
+                      <td><small>{student.risk.reasons.join("، ")}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="content-card">
+            <div className="grade-section-head"><h2>تحلیل مؤلفه‌ها</h2></div>
+            <div className="grade-table-wrap">
+              <table className="grade-table">
+                <thead>
+                  <tr><th>درس</th><th>مؤلفه</th><th>میانگین</th><th>سختی</th><th>تمایز</th></tr>
+                </thead>
+                <tbody>
+                  {data.itemStats.map((item, index) => (
+                    <tr key={`${item.sheetId}-${index}`}>
+                      <td>{item.courseTitle}</td>
+                      <td>{item.itemTitle}</td>
+                      <td>{faNum(item.average)}</td>
+                      <td>{faNum(item.difficulty)}</td>
+                      <td>{faNum(item.discrimination)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------- student transcript --------------------------- */
+
+function TranscriptDocument({ data, photo, student }) {
+  const payload = data.payload || {};
+  const courses = data.courses || [];
+  const s = payload.student || {};
+  const orgName = payload.organization?.name || "دانشکده / مدرسه";
+  const verifyUrl = `${API_BASE}/transcripts/qr/${encodeURIComponent(data.verificationCode)}`;
+  return (
+    <div className="transcript-print-root" dir="rtl">
+      <header className="trp-header">
+        <div className="trp-brand">
+          <span className="trp-logo"><Icon name="bi-mortarboard-fill" /></span>
+          <div>
+            <strong>{orgName}</strong>
+            <small>سامانهٔ هوشمند آموزشی حضوربان</small>
+          </div>
+        </div>
+        <div className="trp-title">
+          <span>کارنامهٔ تحصیلی</span>
+          <h2>{payload.term?.title || "—"}</h2>
+        </div>
+        <div className="trp-code">
+          <small>کد اعتبارسنجی</small>
+          <strong>{data.verificationCode}</strong>
+          <small>تاریخ صدور: {faDate(data.issuedAt)}</small>
+        </div>
+      </header>
+
+      <section className="trp-student">
+        <div className="trp-photo">
+          {photo ? <img src={photo} alt={s.fullName || student?.name || "دانشجو"} /> : <Icon name="bi-person-bounding-box" />}
+        </div>
+        <div className="trp-student-grid">
+          <div><span>نام و نام خانوادگی</span><strong>{s.fullName || "—"}</strong></div>
+          <div><span>شمارهٔ دانشجویی</span><strong>{s.studentNumber || "—"}</strong></div>
+          <div><span>رشته / پایه</span><strong>{s.major || "—"}</strong></div>
+          <div><span>ترم</span><strong>{payload.term?.title || "—"}</strong></div>
+          <div><span>معدل ترم</span><strong>{faNum(payload.gpa)}</strong></div>
+          <div><span>واحد گذرانده</span><strong>{faNum(payload.passedCredits)} از {faNum(payload.totalCredits)}</strong></div>
+        </div>
+      </section>
+
+      <table className="trp-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>نام درس</th>
+            <th>واحد</th>
+            <th>مؤلفه‌ها</th>
+            <th>نمرهٔ نهایی</th>
+            <th>وضعیت</th>
+          </tr>
+        </thead>
+        <tbody>
+          {courses.map((course, index) => (
+            <tr key={course.courseId}>
+              <td>{faNum(index + 1, 0)}</td>
+              <td className="trp-course-name">{course.title}<small>{course.code}</small></td>
+              <td>{faNum(course.credits, 1)}</td>
+              <td className="trp-items">
+                {course.items.map((item) => (
+                  <span key={item.title}>{item.title}: <b>{item.score === null ? "تعیین‌نشده" : faNum(item.score)}</b></span>
+                ))}
+              </td>
+              <td><strong>{faNum(course.average)}</strong></td>
+              <td>{course.passed === null ? "—" : course.passed ? "قبول" : "مشروط"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <section className="trp-summary">
+        <div><span>معدل وزنی ترم</span><strong>{faNum(payload.gpa)}</strong></div>
+        <div><span>مجموع واحد</span><strong>{faNum(payload.totalCredits)}</strong></div>
+        <div><span>واحد قبولی</span><strong>{faNum(payload.passedCredits)}</strong></div>
+        <div><span>تعداد درس</span><strong>{faNum(courses.length, 0)}</strong></div>
+      </section>
+
+      <footer className="trp-footer">
+        <div className="trp-seal">
+          <div className="trp-seal-ring">
+            <span>مهر</span>
+            <strong>{orgName}</strong>
+            <small>{payload.term?.title}</small>
+          </div>
+        </div>
+        <div className="trp-sign">
+          <span>امضای الکترونیکی استاد</span>
+          <strong>{courses[0]?.teacherName || "—"}</strong>
+          <small>تاریخ: {faDate(data.issuedAt)}</small>
+        </div>
+        <div className="trp-sign">
+          <span>امضای الکترونیکی مدیر</span>
+          <strong>مدیر آموزش</strong>
+          <small>تاریخ: {faDate(data.issuedAt)}</small>
+        </div>
+        <div className="trp-qr">
+          <img src={verifyUrl} alt="QR اعتبارسنجی" />
+          <small>اسکن برای استعلام</small>
+        </div>
+      </footer>
+      <p className="trp-note">
+        این کارنامه به‌صورت الکترونیکی امضا شده است. اصالت آن از طریق کد {data.verificationCode} قابل استعلام است.
+        هرگونه تغییر در متن، امضا را باطل می‌کند.
+      </p>
+    </div>
+  );
+}
+
+export function StudentTranscript({ notify, student, photo }) {
+  const [terms, setTerms] = useState([]);
+  const [termId, setTermId] = useState("");
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetchMyTranscriptTerms()
+      .then((result) => {
+        if (!active) return;
+        const list = result.terms || [];
+        setTerms(list);
+        if (list[0]) setTermId(list[0].id);
+      })
+      .catch((err) => active && setError(err.message || "بارگذاری کارنامه انجام نشد."))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!termId) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    fetchMyTranscript(termId)
+      .then((result) => active && setData(result))
+      .catch((err) => active && setError(err.message || "کارنامه‌ای برای این ترم منتشر نشده است."))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [termId]);
+
+  return (
+    <div className="transcript-tab">
+      <div className="content-card grade-toolbar transcript-toolbar">
+        <label className="form-label">
+          ترم
+          <select className="form-select" value={termId} onChange={(event) => setTermId(event.target.value)}>
+            {terms.length === 0 && <option value="">کارنامه‌ای موجود نیست</option>}
+            {terms.map((term) => (
+              <option key={term.id} value={term.id}>{term.title}</option>
+            ))}
+          </select>
+        </label>
+        <button className="btn btn-primary" type="button" onClick={() => window.print()} disabled={!data}>
+          <Icon name="bi-printer" /> چاپ / PDF
+        </button>
+      </div>
+
+      {loading ? (
+        <p className="grade-empty">در حال بارگذاری کارنامه…</p>
+      ) : error ? (
+        <section className="content-card grade-alert grade-alert-warning">
+          <strong>کارنامه در دسترس نیست</strong>
+          <p>{error}</p>
+        </section>
+      ) : data ? (
+        <TranscriptDocument data={data} photo={photo} student={student} />
+      ) : (
+        <p className="grade-empty">پس از تأیید و انتشار نمرات، کارنامهٔ شما اینجا نمایش داده می‌شود.</p>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------- student analysis ------------------------------ */
+
+export function StudentGradeAnalysis({ notify }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetchMyGradeAnalysis()
+      .then((result) => active && setData(result))
+      .catch((error) => notify?.(error.message || "بارگذاری تحلیل انجام نشد."))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (loading) return <p className="grade-empty">در حال تحلیل وضعیت…</p>;
+  if (!data?.available)
+    return (
+      <section className="content-card grade-alert grade-alert-warning">
+        <strong>تحلیلی در دسترس نیست</strong>
+        <p>{data?.message || "پس از انتشار اولین کارنامه، تحلیل وضعیت شما نمایش داده می‌شود."}</p>
+      </section>
+    );
+
+  return (
+    <div className="grade-analysis">
+      <section className="content-card grade-analysis-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> تحلیل وضعیت</span>
+          <h2>وضعیت تحصیلی {data.student.fullName}</h2>
+          <p>این تحلیل بر پایهٔ معدل وزن‌دار، روند ترم‌ها و نمرات درس‌ها ساخته می‌شود و دلیل هر هشدار شفاف است.</p>
+        </div>
+        <RiskBadge risk={data.risk} />
+      </section>
+
+      <div className="grade-kpis">
+        <article><span>معدل کل</span><strong>{faNum(data.cumulative.gpa)}</strong></article>
+        <article><span>واحد گذرانده</span><strong>{faNum(data.cumulative.passedCredits)}</strong></article>
+        <article><span>صدک کلاس</span><strong>{faNum(data.cumulative.percentile)}٪</strong></article>
+        <article><span>روند</span><strong>{data.trend.label}</strong></article>
+      </div>
+
+      <section className="content-card">
+        <div className="grade-section-head"><h2>دلیل شاخص ریسک</h2></div>
+        <ul className="grade-reasons">
+          {data.risk.reasons.map((reason) => <li key={reason}><Icon name="bi-info-circle" /> {reason}</li>)}
+        </ul>
+      </section>
+
+      <section className="content-card">
+        <div className="grade-section-head"><h2>توصیه‌های عملی</h2></div>
+        <ul className="grade-advice">
+          {data.recommendations.map((item) => (
+            <li key={item.text} className={`grade-advice-${item.tone}`}>{item.text}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="content-card">
+        <div className="grade-section-head"><h2>معدل ترم‌ها</h2></div>
+        <div className="grade-table-wrap">
+          <table className="grade-table">
+            <thead>
+              <tr><th>ترم</th><th>معدل</th><th>واحد</th><th>قوی‌ترین درس</th><th>ضعیف‌ترین درس</th></tr>
+            </thead>
+            <tbody>
+              {data.terms.map((term) => (
+                <tr key={term.termId || term.termTitle}>
+                  <td>{term.termTitle}</td>
+                  <td><strong>{faNum(term.gpa)}</strong></td>
+                  <td>{faNum(term.passedCredits)} / {faNum(term.totalCredits)}</td>
+                  <td>{term.strongest ? `${term.strongest.title} (${faNum(term.strongest.average)})` : "—"}</td>
+                  <td>{term.weakest ? `${term.weakest.title} (${faNum(term.weakest.average)})` : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
