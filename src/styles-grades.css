@@ -162,6 +162,72 @@
   .transcript-print-root{padding:16px;border-radius:0}
 }
 
+/* Dark theme
+   The printed transcript itself intentionally stays white ("paper") in both
+   themes; only the surrounding screens are re-coloured here. */
+:root[data-theme="dark"] .grades-hero{background:linear-gradient(135deg,#1c2941,#16202f 55%,#14302a);border-color:#2b3a52}
+:root[data-theme="dark"] .grades-hero h1{color:var(--ink)}
+:root[data-theme="dark"] .grades-hero p{color:#a9b6c9}
+:root[data-theme="dark"] .grades-eyebrow{color:#9db1ff}
+:root[data-theme="dark"] .grades-eyebrow i{background:#9db1ff}
+:root[data-theme="dark"] .grades-hero-mark{background:linear-gradient(145deg,#687cf0,#4d61e0);box-shadow:0 12px 28px #0a1020a0}
+:root[data-theme="dark"] .grade-toolbar-meta,
+:root[data-theme="dark"] .grade-section-head small,
+:root[data-theme="dark"] .grade-empty,
+:root[data-theme="dark"] .grade-lock-note,
+:root[data-theme="dark"] .grade-import small,
+:root[data-theme="dark"] .grade-sheet-item small,
+:root[data-theme="dark"] .grade-review-head small{color:#9aa9bd}
+:root[data-theme="dark"] .grade-section-head h2{color:var(--ink)}
+:root[data-theme="dark"] .grade-table-wrap{border-color:var(--line)}
+:root[data-theme="dark"] .grade-table th{background:#1b283a;color:#c6d0e0;border-bottom-color:#2b3a52}
+:root[data-theme="dark"] .grade-table th small{color:#8b9ab0}
+:root[data-theme="dark"] .grade-table td{color:#dfe6f2;border-bottom-color:#243142}
+:root[data-theme="dark"] .grade-table tbody tr:hover{background:#182334}
+:root[data-theme="dark"] .grade-sticky-col{background:#141e2c;box-shadow:-1px 0 0 #2b3a52 inset}
+:root[data-theme="dark"] .grade-table tbody tr:hover .grade-sticky-col{background:#182334}
+:root[data-theme="dark"] .grade-table td small{color:#8b9ab0}
+:root[data-theme="dark"] .grade-unconfirmed input{border-color:#7a5a22;background:#2e2512}
+:root[data-theme="dark"] .grade-pending{color:#f0b45e!important}
+:root[data-theme="dark"] .grade-status-muted{background:#223043;color:#a9b6c9}
+:root[data-theme="dark"] .grade-status-warning{background:#3a2c12;color:#f0bd6a}
+:root[data-theme="dark"] .grade-status-info{background:#1e2a4d;color:#a9b8ff}
+:root[data-theme="dark"] .grade-status-danger{background:#3a1d25;color:#f39aa8}
+:root[data-theme="dark"] .grade-status-success{background:#12332a;color:#6fdbb0}
+:root[data-theme="dark"] .grade-alert-warning{background:#33270f;border-color:#6b5220;color:#f2cf92}
+:root[data-theme="dark"] .grade-alert-danger{background:#371a20;border-color:#7a303c;color:#f6aab4}
+:root[data-theme="dark"] .grade-alert small{color:#b9a781}
+:root[data-theme="dark"] .grade-alert-danger small{color:#d9a3ac}
+:root[data-theme="dark"] .grade-ack{color:#6fdbb0}
+:root[data-theme="dark"] .grade-weight-ok{color:#6fdbb0!important}
+:root[data-theme="dark"] .grade-weight-bad{color:#f591a1!important}
+:root[data-theme="dark"] .grade-danger{color:#f591a1!important}
+:root[data-theme="dark"] .grade-import strong{color:var(--ink)}
+:root[data-theme="dark"] .grade-check{color:#b7c3d5}
+:root[data-theme="dark"] .grade-sheet-item{background:#182334;border-color:var(--line)}
+:root[data-theme="dark"] .grade-sheet-item:hover{border-color:#43587a;background:#1d2a3d}
+:root[data-theme="dark"] .grade-sheet-item strong{color:var(--ink)}
+:root[data-theme="dark"] .grade-sheet-item>i{color:#7f8ca1}
+:root[data-theme="dark"] .grade-review-head h2{color:var(--ink)}
+:root[data-theme="dark"] .grade-kpis article{background:#172230;border-color:var(--line);border-top-color:#687cf0}
+:root[data-theme="dark"] .grade-kpis span{color:#9aa9bd}
+:root[data-theme="dark"] .grade-kpis strong{color:var(--ink)}
+:root[data-theme="dark"] .grade-bar small{color:#7f8ca1}
+:root[data-theme="dark"] .grade-risk-low{background:#12332a;color:#6fdbb0}
+:root[data-theme="dark"] .grade-risk-medium{background:#3a2c12;color:#f0bd6a}
+:root[data-theme="dark"] .grade-risk-high{background:#3a1d25;color:#f39aa8}
+:root[data-theme="dark"] .grade-risk-critical{background:#be4156;color:#fff}
+:root[data-theme="dark"] .grade-analysis-hero h2{color:var(--ink)}
+:root[data-theme="dark"] .grade-analysis-hero p{color:#a9b6c9}
+:root[data-theme="dark"] .grade-reasons li{color:#c9d3e4}
+:root[data-theme="dark"] .grade-reasons i{color:#9db1ff}
+:root[data-theme="dark"] .grade-advice li{background:#172230;border-color:var(--line);color:#cdd7e6}
+:root[data-theme="dark"] .grade-advice-success{background:#12332a!important;border-color:#235844!important;color:#8fe3c0!important}
+:root[data-theme="dark"] .grade-advice-warning{background:#33270f!important;border-color:#6b5220!important;color:#f2cf92!important}
+:root[data-theme="dark"] .grade-advice-danger{background:#371a20!important;border-color:#7a303c!important;color:#f6aab4!important}
+:root[data-theme="dark"] .grade-advice-info{background:#1c2740!important;border-color:#3a4d75!important;color:#b3c3f5!important}
+:root[data-theme="dark"] .transcript-print-root{box-shadow:0 14px 40px #00000066;border-color:#2b3a52}
+
 @media print{
   @page{size:A4 portrait;margin:12mm}
   html,body{background:#fff!important}
