@@ -95,14 +95,35 @@ export function registerGradeRoutes(app, deps) {
 
   const id = z.string().uuid();
 
-  const termSchema = z.object({
-    code: z.string().trim().min(1).max(30),
-    title: z.string().trim().min(2).max(120),
-    level: z.enum(["school", "faculty"]).default("faculty"),
-    startsOn: z.string().date().nullable().optional(),
-    endsOn: z.string().date().nullable().optional(),
-    isCurrent: z.boolean().optional(),
-  });
+  const termDatesValid = (value) =>
+    !value.startsOn || !value.endsOn || value.startsOn <= value.endsOn;
+  const termSchema = z
+    .object({
+      code: z.string().trim().min(1).max(30),
+      title: z.string().trim().min(2).max(120),
+      level: z.enum(["school", "faculty"]).default("faculty"),
+      startsOn: z.string().date().nullable().optional(),
+      endsOn: z.string().date().nullable().optional(),
+      isCurrent: z.boolean().optional(),
+    })
+    .refine(termDatesValid, {
+      message: "تاریخ پایان ترم نمی‌تواند قبل از تاریخ شروع آن باشد.",
+    });
+  // No defaults on purpose: `.partial()` keeps inner defaults in Zod, which used
+  // to reset a school term to "faculty" whenever only its status changed.
+  const termPatchSchema = z
+    .object({
+      code: z.string().trim().min(1).max(30).optional(),
+      title: z.string().trim().min(2).max(120).optional(),
+      level: z.enum(["school", "faculty"]).optional(),
+      startsOn: z.string().date().nullable().optional(),
+      endsOn: z.string().date().nullable().optional(),
+      isCurrent: z.boolean().optional(),
+      isClosed: z.boolean().optional(),
+    })
+    .refine(termDatesValid, {
+      message: "تاریخ پایان ترم نمی‌تواند قبل از تاریخ شروع آن باشد.",
+    });
 
   const itemSchema = z.object({
     id: z.string().uuid().optional(),
@@ -266,6 +287,54 @@ export function registerGradeRoutes(app, deps) {
     };
   }
 
+  /**
+   * Append one row to the score audit trail. Called inside the same transaction
+   * as the write so a score can never change without a matching history entry.
+   */
+  async function recordScoreHistory(
+    client,
+    {
+      orgId,
+      courseId,
+      itemId,
+      itemTitle,
+      studentId,
+      studentName,
+      oldScore,
+      newScore,
+      action,
+      userId,
+    },
+  ) {
+    // Unchanged manual saves (same value) are not interesting, but clears must
+    // always be recorded.
+    if (
+      action === "save" &&
+      oldScore !== null &&
+      oldScore !== undefined &&
+      Number(oldScore) === Number(newScore)
+    )
+      return;
+    await client.query(
+      `INSERT INTO grade_score_history
+         (organization_id, course_id, grade_item_id, student_id, item_title,
+          student_name, old_score, new_score, action, changed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        orgId,
+        courseId,
+        itemId || null,
+        studentId || null,
+        itemTitle || null,
+        studentName || null,
+        oldScore === null || oldScore === undefined ? null : Number(oldScore),
+        newScore === null || newScore === undefined ? null : Number(newScore),
+        action,
+        userId || null,
+      ],
+    );
+  }
+
   /* ------------------------------- terms ---------------------------------- */
 
   app.get(
@@ -292,6 +361,13 @@ export function registerGradeRoutes(app, deps) {
     asyncRoute(async (req, res) => {
       const body = req.body;
       const term = await withTransaction(async (client) => {
+        const { rows: duplicate } = await client.query(
+          `SELECT 1 FROM academic_terms
+            WHERE organization_id = $1 AND lower(code) = lower($2)`,
+          [req.user.org, body.code],
+        );
+        if (duplicate[0])
+          throw httpError(409, "ترمی با این کد در این سازمان ثبت شده است.");
         if (body.isCurrent)
           await client.query(
             `UPDATE academic_terms SET is_current = false WHERE organization_id = $1`,
@@ -324,7 +400,7 @@ export function registerGradeRoutes(app, deps) {
   app.patch(
     "/api/academic-terms/:termId",
     authorize("admin"),
-    validate(termSchema.partial().extend({ isClosed: z.boolean().optional() })),
+    validate(termPatchSchema),
     asyncRoute(async (req, res) => {
       const body = req.body;
       const term = await withTransaction(async (client) => {
@@ -333,11 +409,49 @@ export function registerGradeRoutes(app, deps) {
           [req.params.termId, req.user.org],
         );
         if (!existing[0]) throw httpError(404, "ترم پیدا نشد.");
-        if (body.isCurrent)
-          await client.query(
-            `UPDATE academic_terms SET is_current = false WHERE organization_id = $1`,
-            [req.user.org],
+        const current = existing[0];
+
+        if (body.code !== undefined) {
+          const { rows: duplicate } = await client.query(
+            `SELECT 1 FROM academic_terms
+              WHERE organization_id = $1 AND lower(code) = lower($2) AND id <> $3`,
+            [req.user.org, body.code, current.id],
           );
+          if (duplicate[0])
+            throw httpError(409, "ترمی با این کد در این سازمان ثبت شده است.");
+        }
+
+        const startsOn =
+          body.startsOn === undefined ? current.starts_on : body.startsOn;
+        const endsOn = body.endsOn === undefined ? current.ends_on : body.endsOn;
+        if (startsOn && endsOn && String(endsOn) < String(startsOn))
+          throw httpError(
+            422,
+            "تاریخ پایان ترم نمی‌تواند قبل از تاریخ شروع آن باشد.",
+          );
+
+        const willClose = body.isClosed === true;
+        const willBeCurrent =
+          body.isCurrent === undefined ? current.is_current : body.isCurrent === true;
+        if (willBeCurrent && (willClose || (body.isClosed === undefined && current.is_closed)))
+          throw httpError(409, "ترم بسته‌شده را نمی‌توان جاری کرد.");
+        if (willBeCurrent)
+          await client.query(
+            `UPDATE academic_terms SET is_current = false
+              WHERE organization_id = $1 AND id <> $2`,
+            [req.user.org, current.id],
+          );
+
+        // Closing a term always removes its "current" flag.
+        if (willClose)
+          await client.query(
+            `UPDATE academic_terms SET is_current = false
+              WHERE organization_id = $1 AND id = $2`,
+            [req.user.org, current.id],
+          );
+        const patch = willClose
+          ? { ...body, isCurrent: false }
+          : body;
         const fields = {
           code: "code",
           title: "title",
@@ -350,8 +464,8 @@ export function registerGradeRoutes(app, deps) {
         const assignments = [];
         const values = [req.params.termId, req.user.org];
         for (const [key, column] of Object.entries(fields)) {
-          if (body[key] === undefined) continue;
-          values.push(body[key] === "" ? null : body[key]);
+          if (patch[key] === undefined) continue;
+          values.push(patch[key] === "" ? null : patch[key]);
           assignments.push(`${column} = $${values.length}`);
         }
         if (!assignments.length) throw httpError(422, "تغییری ارسال نشده است.");
@@ -387,13 +501,33 @@ export function registerGradeRoutes(app, deps) {
     asyncRoute(async (req, res) => {
       const { courseId, items } = req.body;
       const course = await loadCourse(req, courseId);
+      // Check the lock before validating weights so a submitted sheet always
+      // reports "locked" rather than a confusing weight error.
+      const { rows: existingSheetRows } = await pool.query(
+        `SELECT status FROM grade_sheets
+          WHERE organization_id = $1 AND course_id = $2
+            AND COALESCE(term_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                = COALESCE($3::uuid, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        [req.user.org, courseId, course.term_id],
+      );
+      if (
+        existingSheetRows[0] &&
+        !["draft", "rejected"].includes(existingSheetRows[0].status)
+      )
+        throw httpError(
+          409,
+          "پس از ارسال، تغییر مؤلفه‌ها ممکن نیست؛ از مدیر درخواست تغییر کنید.",
+        );
       const weightCheck = validateWeights(items);
       if (!weightCheck.ok) throw httpError(422, weightCheck.message);
       const warnings = [];
       await withTransaction(async (client) => {
         const sheet = await ensureSheet(client, course);
-        if (["published"].includes(sheet.status))
-          throw httpError(409, "برگهٔ منتشرشده قابل ویرایش نیست.");
+        if (!["draft", "rejected"].includes(sheet.status))
+          throw httpError(
+            409,
+            "پس از ارسال، تغییر مؤلفه‌ها ممکن نیست؛ از مدیر درخواست تغییر کنید.",
+          );
         const { rows: existing } = await client.query(
           `SELECT id FROM grade_items WHERE course_id = $1`,
           [courseId],
@@ -553,15 +687,22 @@ export function registerGradeRoutes(app, deps) {
         throw httpError(409, "پس از ارسال، نمره فقط با درخواست تغییر مدیر قابل ویرایش است.");
 
       const { rows: itemRows } = await pool.query(
-        `SELECT id, max_score FROM grade_items WHERE course_id = $1`,
+        `SELECT id, max_score, title FROM grade_items WHERE course_id = $1`,
         [course.id],
       );
       const maxByItem = new Map(itemRows.map((row) => [row.id, Number(row.max_score)]));
+      const titleByItem = new Map(itemRows.map((row) => [row.id, row.title]));
       const { rows: studentRows } = await pool.query(
-        `SELECT student_id FROM course_students WHERE course_id = $1`,
+        `SELECT cs.student_id, st.full_name
+           FROM course_students cs
+           JOIN students st ON st.id = cs.student_id
+          WHERE cs.course_id = $1`,
         [course.id],
       );
       const allowedStudents = new Set(studentRows.map((row) => row.student_id));
+      const nameByStudent = new Map(
+        studentRows.map((row) => [row.student_id, row.full_name]),
+      );
 
       for (const entry of req.body.scores) {
         if (!maxByItem.has(entry.itemId))
@@ -573,6 +714,19 @@ export function registerGradeRoutes(app, deps) {
       }
 
       await withTransaction(async (client) => {
+        const { rows: previousRows } = await client.query(
+          `SELECT sg.student_id, sg.grade_item_id, sg.score
+             FROM student_grades sg
+             JOIN grade_items gi ON gi.id = sg.grade_item_id
+            WHERE gi.course_id = $1`,
+          [course.id],
+        );
+        const previous = new Map(
+          previousRows.map((row) => [
+            `${row.grade_item_id}:${row.student_id}`,
+            Number(row.score),
+          ]),
+        );
         for (const entry of req.body.scores) {
           await client.query(
             `INSERT INTO student_grades
@@ -585,6 +739,18 @@ export function registerGradeRoutes(app, deps) {
                            updated_by = EXCLUDED.updated_by, updated_at = now()`,
             [req.user.org, entry.itemId, entry.studentId, entry.score, req.user.sub],
           );
+          await recordScoreHistory(client, {
+            orgId: req.user.org,
+            courseId: course.id,
+            itemId: entry.itemId,
+            itemTitle: titleByItem.get(entry.itemId),
+            studentId: entry.studentId,
+            studentName: nameByStudent.get(entry.studentId),
+            oldScore: previous.get(`${entry.itemId}:${entry.studentId}`) ?? null,
+            newScore: entry.score,
+            action: "save",
+            userId: req.user.sub,
+          });
         }
         await client.query(
           `UPDATE grade_sheets SET updated_at = now() WHERE id = $1`,
@@ -595,6 +761,88 @@ export function registerGradeRoutes(app, deps) {
         });
       });
       res.json({ ok: true, saved: req.body.scores.length });
+    }),
+  );
+
+  // A manually entered score can be wrong; until the sheet is submitted the
+  // teacher may clear it (instead of overwriting it with a fake value).
+  app.delete(
+    "/api/grades/sheets/:sheetId/scores/:studentId/:itemId",
+    authorize("teacher", "admin"),
+    asyncRoute(async (req, res) => {
+      const sheet = await loadSheetRow(pool, req.params.sheetId, req.user.org);
+      const course = await loadCourse(req, sheet.course_id);
+      if (!["draft", "rejected"].includes(sheet.status))
+        throw httpError(
+          409,
+          "پس از ارسال، حذف نمره ممکن نیست؛ از مدیر درخواست تغییر کنید.",
+        );
+      const { rows: itemRows } = await pool.query(
+        `SELECT id, title FROM grade_items WHERE id = $1 AND course_id = $2`,
+        [req.params.itemId, course.id],
+      );
+      if (!itemRows[0]) throw httpError(404, "مؤلفهٔ نمره پیدا نشد.");
+
+      const cleared = await withTransaction(async (client) => {
+        const { rows: previous } = await client.query(
+          `SELECT sg.score, st.full_name
+             FROM student_grades sg
+             LEFT JOIN students st ON st.id = sg.student_id
+            WHERE sg.grade_item_id = $1 AND sg.student_id = $2`,
+          [req.params.itemId, req.params.studentId],
+        );
+        if (!previous[0]) return false;
+        await client.query(
+          `DELETE FROM student_grades WHERE grade_item_id = $1 AND student_id = $2`,
+          [req.params.itemId, req.params.studentId],
+        );
+        await recordScoreHistory(client, {
+          orgId: req.user.org,
+          courseId: course.id,
+          itemId: req.params.itemId,
+          itemTitle: itemRows[0].title,
+          studentId: req.params.studentId,
+          studentName: previous[0].full_name,
+          oldScore: previous[0].score,
+          newScore: null,
+          action: "clear",
+          userId: req.user.sub,
+        });
+        await client.query(
+          `UPDATE grade_sheets SET updated_at = now() WHERE id = $1`,
+          [sheet.id],
+        );
+        await audit(client, req.user.org, req.user.sub, "clear", "grade_score", sheet.id, {
+          studentId: req.params.studentId,
+          itemId: req.params.itemId,
+        });
+        return true;
+      });
+      if (!cleared) throw httpError(404, "نمره‌ای برای حذف پیدا نشد.");
+      res.json({ ok: true });
+    }),
+  );
+
+  // Who changed what, from which value to which value, and when.
+  app.get(
+    "/api/grades/sheets/:sheetId/history",
+    authorize("admin", "teacher"),
+    asyncRoute(async (req, res) => {
+      const sheet = await loadSheetRow(pool, req.params.sheetId, req.user.org);
+      const course = await loadCourse(req, sheet.course_id);
+      const { rows } = await pool.query(
+        `SELECT h.id, h.old_score AS "oldScore", h.new_score AS "newScore",
+                h.action, h.item_title AS "itemTitle",
+                h.student_name AS "studentName", h.student_id AS "studentId",
+                h.created_at AS "createdAt", u.display_name AS "changedByName"
+           FROM grade_score_history h
+           LEFT JOIN users u ON u.id = h.changed_by
+          WHERE h.course_id = $1
+          ORDER BY h.created_at DESC
+          LIMIT 200`,
+        [course.id],
+      );
+      res.json({ history: rows });
     }),
   );
 
@@ -658,14 +906,16 @@ export function registerGradeRoutes(app, deps) {
             (missing.length > 5 ? " …" : ""),
         );
       await withTransaction(async (client) => {
-        await client.query(
+        const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'submitted', submitted_at = now(),
                   rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL,
                   updated_at = now()
-            WHERE id = $1`,
+            WHERE id = $1 AND status IN ('draft', 'rejected')`,
           [sheet.id],
         );
+        if (!rowCount)
+          throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
         await audit(client, req.user.org, req.user.sub, "submit", "grade_sheet", sheet.id, {
           course: course.title,
         });
@@ -690,13 +940,15 @@ export function registerGradeRoutes(app, deps) {
       if (sheet.status !== "submitted")
         throw httpError(409, "فقط برگهٔ ارسال‌شده قابل تأیید است.");
       await withTransaction(async (client) => {
-        await client.query(
+        const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'approved', reviewed_by = $1, reviewed_at = now(),
                   updated_at = now()
-            WHERE id = $2`,
+            WHERE id = $2 AND status = 'submitted'`,
           [req.user.sub, sheet.id],
         );
+        if (!rowCount)
+          throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
         await audit(client, req.user.org, req.user.sub, "approve", "grade_sheet", sheet.id, {
           course: course.title,
         });
@@ -725,15 +977,17 @@ export function registerGradeRoutes(app, deps) {
       if (!["submitted", "approved"].includes(sheet.status))
         throw httpError(409, "این برگه در وضعیت قابل رد کردن نیست.");
       await withTransaction(async (client) => {
-        await client.query(
+        const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'rejected', reviewed_by = $1, reviewed_at = now(),
                   rejection_reason = $2, change_request = NULL,
                   change_requested_by = NULL, change_requested_at = NULL,
                   updated_at = now()
-            WHERE id = $3`,
+            WHERE id = $3 AND status IN ('submitted', 'approved')`,
           [req.user.sub, req.body.reason, sheet.id],
         );
+        if (!rowCount)
+          throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
         await audit(client, req.user.org, req.user.sub, "reject", "grade_sheet", sheet.id, {
           course: course.title,
           reason: req.body.reason,
@@ -763,15 +1017,17 @@ export function registerGradeRoutes(app, deps) {
       if (!["submitted", "approved"].includes(sheet.status))
         throw httpError(409, "در این وضعیت امکان درخواست تغییر نیست.");
       await withTransaction(async (client) => {
-        await client.query(
+        const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'rejected', change_request = $1,
                   change_requested_by = $2, change_requested_at = now(),
                   teacher_change_ack_by = NULL, teacher_change_ack_at = NULL,
                   reviewed_by = $2, reviewed_at = now(), updated_at = now()
-            WHERE id = $3`,
+            WHERE id = $3 AND status IN ('submitted', 'approved')`,
           [req.body.reason, req.user.sub, sheet.id],
         );
+        if (!rowCount)
+          throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
         await audit(client, req.user.org, req.user.sub, "request_change", "grade_sheet", sheet.id, {
           course: course.title,
           reason: req.body.reason,
@@ -848,14 +1104,16 @@ export function registerGradeRoutes(app, deps) {
       const signature = signPayload(snapshot, signingKey);
       const verificationCode = makeVerificationCode(signature);
       await withTransaction(async (client) => {
-        await client.query(
+        const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'published', published_at = now(),
                   version = version + 1, snapshot = $1, signature = $2,
                   verification_code = $3, updated_at = now()
-            WHERE id = $4`,
+            WHERE id = $4 AND status = 'approved'`,
           [snapshot, signature, verificationCode, sheet.id],
         );
+        if (!rowCount)
+          throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
         await audit(client, req.user.org, req.user.sub, "publish", "grade_sheet", sheet.id, {
           course: course.title,
           version: snapshot.version,
@@ -886,7 +1144,7 @@ export function registerGradeRoutes(app, deps) {
       if (!["draft", "rejected"].includes(sheet.status))
         throw httpError(409, "در این وضعیت امکان وارد کردن نمرهٔ آزمون نیست.");
       const { rows: itemRows } = await pool.query(
-        `SELECT id, max_score FROM grade_items WHERE id = $1 AND course_id = $2`,
+        `SELECT id, max_score, title FROM grade_items WHERE id = $1 AND course_id = $2`,
         [req.body.itemId, course.id],
       );
       if (!itemRows[0]) throw httpError(422, "مؤلفهٔ انتخابی به این درس تعلق ندارد.");
@@ -897,16 +1155,24 @@ export function registerGradeRoutes(app, deps) {
       if (!examRows[0]) throw httpError(422, "آزمون انتخابی به این درس تعلق ندارد.");
 
       const { rows: attempts } = await pool.query(
-        `SELECT student_id, score_out_of_20
-           FROM exam_attempts
-          WHERE exam_id = $1
-            AND status IN ('submitted','expired')
-            AND score_out_of_20 IS NOT NULL`,
+        `SELECT ea.student_id, ea.score_out_of_20, st.full_name
+           FROM exam_attempts ea
+           LEFT JOIN students st ON st.id = ea.student_id
+          WHERE ea.exam_id = $1
+            AND ea.status IN ('submitted','expired')
+            AND ea.score_out_of_20 IS NOT NULL`,
         [req.body.examId],
       );
       const maxScore = Number(itemRows[0].max_score);
       let imported = 0;
       await withTransaction(async (client) => {
+        const { rows: previousRows } = await client.query(
+          `SELECT student_id, score FROM student_grades WHERE grade_item_id = $1`,
+          [req.body.itemId],
+        );
+        const previous = new Map(
+          previousRows.map((row) => [row.student_id, Number(row.score)]),
+        );
         for (const attempt of attempts) {
           const scaled =
             maxScore === 20
@@ -923,6 +1189,18 @@ export function registerGradeRoutes(app, deps) {
                            updated_by = EXCLUDED.updated_by, updated_at = now()`,
             [req.user.org, req.body.itemId, attempt.student_id, scaled, req.user.sub],
           );
+          await recordScoreHistory(client, {
+            orgId: req.user.org,
+            courseId: course.id,
+            itemId: req.body.itemId,
+            itemTitle: itemRows[0].title,
+            studentId: attempt.student_id,
+            studentName: attempt.full_name,
+            oldScore: previous.get(attempt.student_id) ?? null,
+            newScore: scaled,
+            action: "import",
+            userId: req.user.sub,
+          });
           imported += 1;
         }
         await client.query(
@@ -1126,36 +1404,45 @@ export function registerGradeRoutes(app, deps) {
     const term = termRows[0];
     if (!term) throw httpError(404, "ترم پیدا نشد.");
 
+    // Snapshots are the single source of truth. The live course/roster tables
+    // may have changed since publication and must never rewrite a transcript
+    // that was already signed and possibly printed.
     const { rows: sheets } = await pool.query(
-      `SELECT gs.*, c.title AS course_title, c.code AS course_code,
-              c.credits, c.passing_score
+      `SELECT gs.id, gs.course_id, gs.snapshot, gs.verification_code,
+              gs.published_at
          FROM grade_sheets gs
-         JOIN courses c ON c.id = gs.course_id
         WHERE gs.organization_id = $1 AND gs.term_id = $2
           AND gs.status = 'published'
+          AND gs.snapshot IS NOT NULL
           AND EXISTS (
-            SELECT 1 FROM course_students cs
-             WHERE cs.course_id = gs.course_id AND cs.student_id = $3
+            SELECT 1
+              FROM jsonb_array_elements(
+                     COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                   ) AS entry
+             WHERE entry->>'studentId' = $3::text
           )
-        ORDER BY c.title`,
+        ORDER BY gs.snapshot->'course'->>'title'`,
       [orgId, termId, studentId],
     );
     if (!sheets.length)
       throw httpError(404, "کارنامه‌ای برای این ترم منتشر نشده است.");
 
+    let publishedStudent = null;
     const courses = sheets.map((sheet) => {
       const snapshot = sheet.snapshot || {};
+      const course = snapshot.course || {};
       const entry = (snapshot.students || []).find(
         (row) => String(row.studentId) === String(studentId),
       );
+      if (!publishedStudent && entry) publishedStudent = entry;
       return {
         sheetId: sheet.id,
-        courseId: sheet.course_id,
-        code: sheet.course_code,
-        title: sheet.course_title,
-        credits: Number(sheet.credits),
-        passingScore: Number(sheet.passing_score),
-        teacherName: snapshot.course?.teacherName || "",
+        courseId: course.id || sheet.course_id,
+        code: course.code || "",
+        title: course.title || "",
+        credits: Number(course.credits ?? 0),
+        passingScore: Number(course.passingScore ?? 10),
+        teacherName: course.teacherName || "",
         items: (snapshot.items || []).map((item) => ({
           title: item.title,
           kind: item.kind,
@@ -1176,8 +1463,8 @@ export function registerGradeRoutes(app, deps) {
       organization: { id: orgId, name: orgRows[0]?.name || "" },
       student: {
         id: student.id,
-        studentNumber: student.student_number,
-        fullName: student.full_name,
+        studentNumber: publishedStudent?.studentNumber || student.student_number,
+        fullName: publishedStudent?.fullName || student.full_name,
         major: student.major,
       },
       term: { id: term.id, code: term.code, title: term.title, level: term.level },
@@ -1191,32 +1478,59 @@ export function registerGradeRoutes(app, deps) {
 
   async function ensureTranscript(orgId, studentId, termId, issuedBy) {
     const built = await buildStudentTranscript(orgId, studentId, termId);
-    const { rows: existingRows } = await pool.query(
-      `SELECT * FROM transcripts WHERE student_id = $1 AND term_id = $2`,
-      [studentId, termId],
-    );
-    const existing = existingRows[0];
-    if (
-      existing &&
-      canonicalize(existing.payload) === canonicalize(built.payload)
-    ) {
-      return { ...built, record: existing };
-    }
-    const signature = signPayload(built.payload, signingKey);
-    const verificationCode = makeVerificationCode(signature);
-    const { rows } = await pool.query(
-      `INSERT INTO transcripts
-         (organization_id, student_id, term_id, payload, signature,
-          verification_code, issued_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (student_id, term_id)
-       DO UPDATE SET payload = EXCLUDED.payload, signature = EXCLUDED.signature,
-                     verification_code = EXCLUDED.verification_code,
-                     issued_at = now(), issued_by = EXCLUDED.issued_by
-       RETURNING *`,
-      [orgId, studentId, termId, built.payload, signature, verificationCode, issuedBy || null],
-    );
-    return { ...built, record: rows[0] };
+    const record = await withTransaction(async (client) => {
+      const { rows: activeRows } = await client.query(
+        `SELECT * FROM transcripts
+          WHERE student_id = $1 AND term_id = $2 AND status = 'active'
+          ORDER BY version DESC
+          LIMIT 1`,
+        [studentId, termId],
+      );
+      const { rows: maxRows } = await client.query(
+        `SELECT COALESCE(MAX(version), 0)::int AS max
+           FROM transcripts WHERE student_id = $1 AND term_id = $2`,
+        [studentId, termId],
+      );
+      const active = activeRows[0];
+      if (active && canonicalize(active.payload) === canonicalize(built.payload))
+        return active;
+      // A published sheet changed (or a first transcript is issued): archive the
+      // old version instead of overwriting it, then sign a fresh version.
+      if (active)
+        await client.query(
+          `UPDATE transcripts
+              SET status = 'superseded', superseded_at = now()
+            WHERE id = $1`,
+          [active.id],
+        );
+      const nextVersion = Number(maxRows[0]?.max || 0) + 1;
+      const signature = signPayload(built.payload, signingKey);
+      // Salt the code with the version so re-issuing a payload that matches an
+      // older archived version still gets a distinct verification code.
+      const verificationCode = makeVerificationCode(
+        `${signature}:v${nextVersion}`,
+      );
+      const { rows } = await client.query(
+        `INSERT INTO transcripts
+           (organization_id, student_id, term_id, version, status, payload,
+            signature, verification_code, issued_by, reissue_reason)
+         VALUES ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9)
+         RETURNING *`,
+        [
+          orgId,
+          studentId,
+          termId,
+          nextVersion,
+          built.payload,
+          signature,
+          verificationCode,
+          issuedBy || null,
+          active ? "بازصدور خودکار پس از انتشار برگهٔ جدید" : null,
+        ],
+      );
+      return rows[0];
+    });
+    return { ...built, record };
   }
 
   function transcriptResponse(record, built) {
@@ -1225,6 +1539,8 @@ export function registerGradeRoutes(app, deps) {
       signature: record.signature,
       issuedAt: record.issued_at,
       issuedBy: record.issued_by,
+      version: record.version,
+      status: record.status,
       payload: built.payload,
       student: built.student,
       term: built.term,
@@ -1242,12 +1558,21 @@ export function registerGradeRoutes(app, deps) {
       const { rows } = await pool.query(
         `SELECT DISTINCT t.id, t.code, t.title, t.level,
                 (SELECT count(*)::int FROM transcripts tr
-                  WHERE tr.student_id = $2 AND tr.term_id = t.id) AS issued
+                  WHERE tr.student_id = $2 AND tr.term_id = t.id
+                    AND tr.status = 'active') AS issued
            FROM academic_terms t
-           JOIN courses c ON c.term_id = t.id AND c.organization_id = t.organization_id
-           JOIN grade_sheets gs ON gs.course_id = c.id AND gs.status = 'published'
-           JOIN course_students cs ON cs.course_id = c.id AND cs.student_id = $2
+           JOIN grade_sheets gs
+             ON gs.term_id = t.id
+            AND gs.organization_id = t.organization_id
+            AND gs.status = 'published'
           WHERE t.organization_id = $1
+            AND EXISTS (
+              SELECT 1
+                FROM jsonb_array_elements(
+                       COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                     ) AS entry
+               WHERE entry->>'studentId' = $2::text
+            )
           ORDER BY t.code DESC`,
         [req.user.org, student.id],
       );
@@ -1278,10 +1603,18 @@ export function registerGradeRoutes(app, deps) {
       const { rows: termRows } = await pool.query(
         `SELECT DISTINCT t.id, t.code, t.title
            FROM academic_terms t
-           JOIN courses c ON c.term_id = t.id AND c.organization_id = $1
-           JOIN grade_sheets gs ON gs.course_id = c.id AND gs.status = 'published'
-           JOIN course_students cs ON cs.course_id = c.id AND cs.student_id = $2
+           JOIN grade_sheets gs
+             ON gs.term_id = t.id
+            AND gs.organization_id = t.organization_id
+            AND gs.status = 'published'
           WHERE t.organization_id = $1
+            AND EXISTS (
+              SELECT 1
+                FROM jsonb_array_elements(
+                       COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                     ) AS entry
+               WHERE entry->>'studentId' = $2::text
+            )
           ORDER BY t.code DESC`,
         [req.user.org, req.params.studentId],
       );
@@ -1310,18 +1643,20 @@ export function registerGradeRoutes(app, deps) {
       const student = await findStudentByUserId(req.user.sub, req.user.org);
       if (!student) return res.json({ available: false, terms: [] });
       const { rows: sheets } = await pool.query(
-        `SELECT gs.*, c.title AS course_title, c.code AS course_code,
-                c.credits, c.passing_score, t.code AS term_code, t.title AS term_title,
+        `SELECT gs.*, t.code AS term_code, t.title AS term_title,
                 t.id AS term_id
            FROM grade_sheets gs
-           JOIN courses c ON c.id = gs.course_id
            LEFT JOIN academic_terms t ON t.id = gs.term_id
-        WHERE gs.organization_id = $1 AND gs.status = 'published'
-          AND EXISTS (
-            SELECT 1 FROM course_students cs
-             WHERE cs.course_id = gs.course_id AND cs.student_id = $2
-          )
-        ORDER BY t.code, c.title`,
+          WHERE gs.organization_id = $1 AND gs.status = 'published'
+            AND gs.snapshot IS NOT NULL
+            AND EXISTS (
+              SELECT 1
+                FROM jsonb_array_elements(
+                       COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                     ) AS entry
+               WHERE entry->>'studentId' = $2::text
+            )
+          ORDER BY t.code, gs.snapshot->'course'->>'title'`,
         [req.user.org, student.id],
       );
       if (!sheets.length)
@@ -1335,6 +1670,7 @@ export function registerGradeRoutes(app, deps) {
         );
         if (!entry) continue;
         const key = sheet.term_id || "no-term";
+        const snapshotCourse = snapshot.course || {};
         const bucket = byTerm.get(key) || {
           termId: sheet.term_id,
           termTitle: sheet.term_title || "بدون ترم",
@@ -1342,11 +1678,11 @@ export function registerGradeRoutes(app, deps) {
           courses: [],
         };
         bucket.courses.push({
-          courseId: sheet.course_id,
-          title: sheet.course_title,
-          code: sheet.course_code,
-          credits: Number(sheet.credits),
-          passingScore: Number(sheet.passing_score),
+          courseId: snapshotCourse.id || sheet.course_id,
+          title: snapshotCourse.title || "",
+          code: snapshotCourse.code || "",
+          credits: Number(snapshotCourse.credits ?? 0),
+          passingScore: Number(snapshotCourse.passingScore ?? 10),
           average: entry.average,
           passed: entry.passed,
         });

@@ -241,3 +241,19 @@
   .trp-table tbody tr{page-break-inside:avoid}
   .trp-footer{page-break-inside:avoid}
 }
+
+/* score clear + history (package 1) */
+.grade-score-cell{display:flex;align-items:center;gap:4px}
+.grade-score-cell .grade-score-input{flex:1;min-width:64px}
+.grade-score-clear{flex:none;width:24px;height:24px;display:grid;place-items:center;padding:0;border:1px solid #f2c7c7;border-radius:7px;background:#fff6f6;color:#b42318;line-height:1}
+.grade-score-clear:hover{background:#ffecec;border-color:#e7a9a9}
+.grade-history-action{display:inline-block;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap}
+.grade-history-save{background:#eef2ff;color:#344bd1}
+.grade-history-clear{background:#fff0f0;color:#b42318}
+.grade-history-import{background:#eafaf3;color:#0f7a55}
+.grade-history-table td{vertical-align:middle}
+:root[data-theme="dark"] .grade-score-clear{background:#2a1a1f;border-color:#5a2a2f;color:#ff9b95}
+:root[data-theme="dark"] .grade-score-clear:hover{background:#351f26;border-color:#7a3a40}
+:root[data-theme="dark"] .grade-history-save{background:#1e2a4a;color:#9db1ff}
+:root[data-theme="dark"] .grade-history-clear{background:#3a1f24;color:#ff9b95}
+:root[data-theme="dark"] .grade-history-import{background:#14322a;color:#7fe0b8}

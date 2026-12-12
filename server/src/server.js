@@ -5416,11 +5416,11 @@ app.post(
     const c = req.body;
     const teacher = await resolveCourseTeacher(req, c.teacherId, c.teacherName);
     const course = await withTransaction(async (client) => {
-      // Only the faculty admin chooses a term. Courses created by a teacher fall
-      // back to the faculty's current term so their grades can still reach a
-      // transcript; the admin can change it later from the course card.
+      // Only the faculty admin chooses a term. A course created by a teacher is
+      // always attached to the faculty's current term, regardless of what the
+      // client sends, so a teacher cannot move grades into another term.
       let termId = c.termId || null;
-      if (!termId && req.user.role === "teacher") {
+      if (req.user.role === "teacher") {
         const { rows: current } = await client.query(
           `SELECT id FROM academic_terms
             WHERE organization_id = $1 AND is_current = true
@@ -5436,6 +5436,27 @@ app.post(
         );
         if (!terms[0])
           throw Object.assign(new Error("ترم انتخابی معتبر نیست."), { status: 422 });
+      }
+      const { rows: duplicate } = await client.query(
+        `SELECT code, title FROM courses
+          WHERE organization_id = $1
+            AND COALESCE(term_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                = COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+            AND (lower(code) = lower($3) OR lower(title) = lower($4))
+          LIMIT 1`,
+        [req.user.org, termId, c.code, c.title],
+      );
+      if (duplicate[0]) {
+        const sameCode =
+          String(duplicate[0].code).toLowerCase() === String(c.code).toLowerCase();
+        throw Object.assign(
+          new Error(
+            sameCode
+              ? "درسی با این کد در همین ترم وجود دارد."
+              : "درسی با این عنوان در همین ترم وجود دارد.",
+          ),
+          { status: 409 },
+        );
       }
       const { rows } = await client.query(
         `INSERT INTO courses (organization_id,code,title,teacher_name,teacher_user_id,room,weekday,start_time,end_time,term_id,credits,passing_score,level) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, code, title`,
@@ -5481,6 +5502,15 @@ app.patch(
   validate(coursePatchSchema),
   asyncRoute(async (req, res) => {
     const c = { ...req.body };
+    // Teachers may edit scheduling/room/title, but never the academic setup that
+    // decides where grades land or who is in the class.
+    if (isTeacher(req)) {
+      delete c.termId;
+      delete c.credits;
+      delete c.passingScore;
+      delete c.level;
+      delete c.studentIds;
+    }
     // Teachers can only edit their own courses and cannot reassign them. Admins
     // may pick the owning teacher from the faculty's teacher list.
     if (isTeacher(req)) {
@@ -5499,6 +5529,87 @@ app.patch(
       );
       if (!termRows[0])
         throw Object.assign(new Error("ترم انتخابی معتبر نیست."), { status: 422 });
+    }
+
+    // Once a grade sheet leaves draft, the term/credits/passing score and the
+    // roster are frozen; otherwise an approved sheet could publish different
+    // data from what the admin reviewed. Metadata is frozen as soon as the first
+    // score exists, because it feeds the transcript snapshot.
+    const metadataFields = ["termId", "credits", "passingScore", "level"];
+    const touchesSetup =
+      metadataFields.some((key) => c[key] !== undefined) ||
+      Array.isArray(c.studentIds);
+    if (touchesSetup) {
+      const { rows: sheetRows } = await pool.query(
+        `SELECT status FROM grade_sheets
+          WHERE organization_id = $1 AND course_id = $2`,
+        [req.user.org, req.params.courseId],
+      );
+      const sheet = sheetRows[0];
+      if (sheet && !["draft", "rejected"].includes(sheet.status))
+        throw Object.assign(
+          new Error(
+            "این درس برگهٔ نمرهٔ ارسال‌شده دارد؛ تغییر ترم، واحد، حد قبولی یا فهرست دانشجویان ممکن نیست.",
+          ),
+          { status: 409 },
+        );
+      if (sheet && metadataFields.some((key) => c[key] !== undefined)) {
+        const { rows: used } = await pool.query(
+          `SELECT 1 FROM student_grades sg
+             JOIN grade_items gi ON gi.id = sg.grade_item_id
+            WHERE gi.course_id = $1
+            LIMIT 1`,
+          [req.params.courseId],
+        );
+        if (used[0])
+          throw Object.assign(
+            new Error(
+              "پس از ثبت اولین نمره، تغییر ترم، واحد یا حد قبولی ممکن نیست.",
+            ),
+            { status: 409 },
+          );
+      }
+    }
+
+    // Duplicate code/title is scoped to the target term. Report it with a clear
+    // message instead of a generic unique-violation error.
+    if (c.code !== undefined || c.title !== undefined) {
+      const { rows: existingCourse } = await pool.query(
+        `SELECT term_id FROM courses WHERE organization_id = $1 AND id = $2`,
+        [req.user.org, req.params.courseId],
+      );
+      if (existingCourse[0]) {
+        const targetTerm =
+          c.termId !== undefined ? c.termId : existingCourse[0].term_id;
+        const { rows: duplicate } = await pool.query(
+          `SELECT code, title FROM courses
+            WHERE organization_id = $1 AND id <> $2
+              AND COALESCE(term_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                  = COALESCE($3::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+              AND (lower(code) = lower($4) OR lower(title) = lower($5))
+            LIMIT 1`,
+          [
+            req.user.org,
+            req.params.courseId,
+            targetTerm,
+            c.code ?? "",
+            c.title ?? "",
+          ],
+        );
+        if (duplicate[0]) {
+          const sameCode =
+            c.code !== undefined &&
+            String(duplicate[0].code).toLowerCase() === String(c.code).toLowerCase();
+          throw Object.assign(
+            new Error(
+              sameCode
+                ? "درسی با این کد در همین ترم وجود دارد."
+                : "درسی با این عنوان در همین ترم وجود دارد.",
+            ),
+            { status: 409 },
+          );
+        }
+      }
     }
     const fields = {
       code: "code",
@@ -5582,6 +5693,18 @@ app.delete(
   "/api/courses/:courseId",
   authorize("admin"),
   asyncRoute(async (req, res) => {
+    // A course with grade history must never disappear; archive/edit it instead.
+    const { rows: graded } = await pool.query(
+      `SELECT 1 FROM grade_sheets
+        WHERE organization_id = $1 AND course_id = $2
+        LIMIT 1`,
+      [req.user.org, req.params.courseId],
+    );
+    if (graded[0])
+      return res.status(409).json({
+        message:
+          "این درس برگهٔ نمره دارد و قابل حذف نیست؛ برای حفظ سابقهٔ نمرات، آن را ویرایش کنید یا در صورت نیاز با پشتیبانی هماهنگ کنید.",
+      });
     // class_sessions.course_id is RESTRICT, so remove the course's sessions
     // (their roster and attendance rows cascade) before deleting the course.
     const deleted = await withTransaction(async (client) => {
@@ -10250,12 +10373,11 @@ app.use((error, _req, res, _next) => {
       : error.status || (error.code === "23505" ? 409 : 500);
   if (status >= 500) console.error(error);
   res.status(status).json({
-    message:
-      status === 409
+    message: error.status
+      ? error.message
+      : error.code === "23505"
         ? "رکورد تکراری است."
-        : error.status
-          ? error.message
-          : "خطای غیرمنتظره در سرور رخ داد.",
+        : "خطای غیرمنتظره در سرور رخ داد.",
   });
 });
 app.listen(port, () => console.log(`Hozorban API listening on ${port}`));

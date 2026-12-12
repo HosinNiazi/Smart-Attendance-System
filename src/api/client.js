@@ -544,6 +544,15 @@ export function saveGradeScores(sheetId, scores) {
     body: JSON.stringify({ scores }),
   });
 }
+export function clearGradeScore(sheetId, studentId, itemId) {
+  return api(
+    `/grades/sheets/${sheetId}/scores/${studentId}/${itemId}`,
+    { method: 'DELETE' },
+  );
+}
+export function fetchGradeHistory(sheetId) {
+  return api(`/grades/sheets/${sheetId}/history`);
+}
 export function acknowledgeGradeChange(sheetId) {
   return api(`/grades/sheets/${sheetId}/acknowledge-change`, { method: 'POST' });
 }

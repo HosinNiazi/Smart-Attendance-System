@@ -3,10 +3,12 @@ import { Icon } from "./shared.jsx";
 import {
   acknowledgeGradeChange,
   approveGradeSheet,
+  clearGradeScore,
   confirmExamScores,
   createAcademicTerm,
   fetchAcademicTerms,
   fetchGradeAnalytics,
+  fetchGradeHistory,
   fetchGradeSheet,
   fetchGradeSheetByCourse,
   fetchGradeSheets,
@@ -67,6 +69,24 @@ function faDate(value) {
     return "—";
   }
 }
+
+function faDateTime(value) {
+  if (!value) return "—";
+  try {
+    return new Date(value).toLocaleString("fa-IR", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  } catch {
+    return "—";
+  }
+}
+
+const HISTORY_ACTION_LABELS = {
+  save: "ثبت / ویرایش",
+  clear: "پاک‌کردن",
+  import: "ورود از آزمون",
+};
 
 function statusBadge(status) {
   return (
@@ -301,6 +321,8 @@ export function Gradebook({ courses = [], notify }) {
   const [itemRows, setItemRows] = useState([]);
   const [importItem, setImportItem] = useState("");
   const [importExam, setImportExam] = useState("");
+  const [history, setHistory] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const items = data?.items || [];
   const students = data?.students || [];
@@ -309,6 +331,8 @@ export function Gradebook({ courses = [], notify }) {
   async function load(targetId = courseId) {
     if (!targetId) return;
     setLoading(true);
+    setHistoryOpen(false);
+    setHistory([]);
     try {
       const result = await fetchGradeSheetByCourse(targetId);
       setData(result);
@@ -379,6 +403,38 @@ export function Gradebook({ courses = [], notify }) {
       await load();
     } catch (error) {
       notify?.(error.message || "ارسال برگه انجام نشد.");
+    }
+  }
+
+  async function clearScore(student, item) {
+    if (!sheet) return;
+    if (
+      !window.confirm(
+        `نمرهٔ «${student.fullName}» در مؤلفهٔ «${item.title}» پاک شود؟`,
+      )
+    )
+      return;
+    try {
+      await clearGradeScore(sheet.id, student.id, item.id);
+      notify?.("نمره پاک شد.");
+      await load();
+    } catch (error) {
+      notify?.(error.message || "پاک‌کردن نمره انجام نشد.");
+    }
+  }
+
+  async function toggleHistory() {
+    if (!sheet) return;
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return;
+    }
+    try {
+      const result = await fetchGradeHistory(sheet.id);
+      setHistory(result.history || []);
+      setHistoryOpen(true);
+    } catch (error) {
+      notify?.(error.message || "بارگذاری تاریخچهٔ نمره انجام نشد.");
     }
   }
 
@@ -490,6 +546,14 @@ export function Gradebook({ courses = [], notify }) {
           </button>
           <button className="btn btn-light-outline" type="button" onClick={() => load()} disabled={!sheet}>
             <Icon name="bi-arrow-clockwise" /> بازخوانی
+          </button>
+          <button
+            className={`btn ${historyOpen ? "btn-primary" : "btn-light-outline"}`}
+            type="button"
+            onClick={toggleHistory}
+            disabled={!sheet}
+          >
+            <Icon name="bi-clock-history" /> تاریخچه
           </button>
         </div>
       </section>
@@ -621,6 +685,51 @@ export function Gradebook({ courses = [], notify }) {
         </section>
       )}
 
+      {historyOpen && (
+        <section className="content-card grade-history">
+          <div className="grade-section-head">
+            <h2>تاریخچهٔ تغییر نمره</h2>
+            <small>{faNum(history.length, 0)} رویداد</small>
+          </div>
+          {history.length ? (
+            <div className="grade-table-wrap">
+              <table className="grade-table grade-history-table">
+                <thead>
+                  <tr>
+                    <th>زمان</th>
+                    <th>دانشجو</th>
+                    <th>مؤلفه</th>
+                    <th>نمرهٔ قبلی</th>
+                    <th>نمرهٔ جدید</th>
+                    <th>اقدام</th>
+                    <th>کاربر</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((row) => (
+                    <tr key={row.id}>
+                      <td><small>{faDateTime(row.createdAt)}</small></td>
+                      <td>{row.studentName || "—"}</td>
+                      <td>{row.itemTitle || "—"}</td>
+                      <td>{row.oldScore === null ? "—" : faNum(row.oldScore)}</td>
+                      <td>{row.newScore === null ? "—" : faNum(row.newScore)}</td>
+                      <td>
+                        <span className={`grade-history-action grade-history-${row.action}`}>
+                          {HISTORY_ACTION_LABELS[row.action] || row.action}
+                        </span>
+                      </td>
+                      <td>{row.changedByName || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="grade-empty">هنوز تغییری در نمرات این درس ثبت نشده است.</p>
+          )}
+        </section>
+      )}
+
       {loading ? (
         <p className="grade-empty">در حال بارگذاری برگه…</p>
       ) : !sheet ? (
@@ -690,24 +799,37 @@ export function Gradebook({ courses = [], notify }) {
                           const unconfirmed = score && !score.confirmed;
                           return (
                             <td key={item.id} className={unconfirmed ? "grade-unconfirmed" : ""}>
-                              <input
-                                type="number"
-                                min="0"
-                                max={item.maxScore}
-                                step="0.25"
-                                className="form-control grade-score-input"
-                                value={draft[key] ?? ""}
-                                placeholder="تعیین‌نشده"
-                                disabled={locked}
-                                onChange={(event) => {
-                                  const value = event.target.value;
-                                  const clamped =
-                                    value === ""
-                                      ? ""
-                                      : String(Math.min(Number(item.maxScore), Math.max(0, Number(value))));
-                                  setDraft((current) => ({ ...current, [key]: clamped }));
-                                }}
-                              />
+                              <div className="grade-score-cell">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={item.maxScore}
+                                  step="0.25"
+                                  className="form-control grade-score-input"
+                                  value={draft[key] ?? ""}
+                                  placeholder="تعیین‌نشده"
+                                  disabled={locked}
+                                  onChange={(event) => {
+                                    const value = event.target.value;
+                                    const clamped =
+                                      value === ""
+                                        ? ""
+                                        : String(Math.min(Number(item.maxScore), Math.max(0, Number(value))));
+                                    setDraft((current) => ({ ...current, [key]: clamped }));
+                                  }}
+                                />
+                                {score && !locked && (
+                                  <button
+                                    className="grade-score-clear"
+                                    type="button"
+                                    title="پاک‌کردن نمره"
+                                    aria-label={`پاک‌کردن نمرهٔ ${student.fullName} در ${item.title}`}
+                                    onClick={() => clearScore(student, item)}
+                                  >
+                                    <Icon name="bi-x-lg" />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           );
                         })}

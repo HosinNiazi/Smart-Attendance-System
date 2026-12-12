@@ -6,16 +6,18 @@
 
 ## مدل داده
 
-مایگریشن: `server/migrations/026_grades_transcripts.sql`
+مایگریشن: `server/migrations/026_grades_transcripts.sql` و
+`server/migrations/027_grades_integrity.sql`
 
 | جدول | نقش |
 | --- | --- |
-| `academic_terms` | ترم‌ها (کد، عنوان، سطح `school`/`faculty`، جاری/بسته) |
+| `academic_terms` | ترم‌ها (کد، عنوان، سطح `school`/`faculty`، جاری/بسته) با ایندکس یکتای «یک ترم جاری در هر سازمان» |
 | `courses.term_id / credits / passing_score / level` | اتصال درس به ترم، واحد، حد قبولی و سطح |
 | `grade_items` | مؤلفه‌های وزن‌دار نمره (میان‌ترم، پایان‌ترم، پروژه، …) با `weight` و `max_score` |
 | `student_grades` | یک ردیف نمره برای هر (مؤلفه × دانشجو)؛ نبود ردیف یعنی «تعیین‌نشده» |
 | `grade_sheets` | برگهٔ نمرهٔ هر درس/ترم + وضعیت گردش کار + snapshot و امضای انتشار |
-| `transcripts` | کارنامهٔ منتشرشده و امضاشده (snapshot + verification code) |
+| `grade_score_history` | تاریخچهٔ هر تغییر/حذف/ورود نمره: مقدار قبلی و جدید، کاربر، زمان |
+| `transcripts` | کارنامهٔ منتشرشده و امضاشده، نسخه‌دار (`version`/`status`) با snapshot تغییرناپذیر |
 
 یکتایی قدیمی `courses(organization_id, code/title)` حذف شده و با ایندکس یکتا روی
 `(organization_id, COALESCE(term_id, sentinel), code/title)` جایگزین شده است تا یک
@@ -50,12 +52,23 @@ draft ──submit──▶ submitted ──approve──▶ approved ──publ
   └──acknowledge──────┴─request-change (با دلیل)──▶ rejected
 ```
 
-- استاد فقط در `draft` و `rejected` نمره ویرایش می‌کند.
+- استاد فقط در `draft` و `rejected` نمره و مؤلفه‌ها را ویرایش می‌کند. با
+  `submit` تا `publish`، نمرات، مؤلفه‌ها، فهرست دانشجویان و ترم/واحد/حد قبولی قفل
+  می‌شوند تا چیزی که مدیر تأیید می‌کند همان چیزی باشد که منتشر می‌شود.
+- استاد نمی‌تواند از طریق API ترم، واحد، حد قبولی یا فهرست دانشجویان را تغییر دهد؛
+  درس ساخته‌شده توسط استاد همیشه به ترم جاری وصل می‌شود.
 - ارسال فقط وقتی ممکن است که همهٔ نمرات ثبت و (برای نمرات آزمون) تأیید شده باشند.
 - مدیر نمره را ویرایش نمی‌کند؛ فقط تأیید/رد/درخواست تغییر می‌دهد. درخواست تغییر
   توضیح اجباری دارد و استاد باید آن را مطالعه و تأیید (acknowledge) کند.
-- انتشار snapshot تغییرناپذیر می‌سازد و به دانشجویان اطلاع می‌دهد.
-- کارنامهٔ دانشجو فقط از برگه‌های `published` ساخته می‌شود.
+- انتشار snapshot تغییرناپذیر می‌سازد و به دانشجویان اطلاع می‌دهد. هر تغییر وضعیت
+  با شرط وضعیت فعلی (`WHERE status = ...`) انجام می‌شود تا دو درخواست هم‌زمان
+  گردش کار را رد نکنند.
+- کارنامهٔ دانشجو فقط از snapshot برگه‌های `published` ساخته می‌شود، نه از
+  `courses`/`course_students` زنده. تغییر نام/واحد/حد قبولی یا حذف دانشجو از درس،
+  کارنامهٔ قبلی را عوض نمی‌کند.
+- کارنامه نسخه‌دار است: نسخهٔ فعال قبلی با `status='superseded'` آرشیو و نسخهٔ
+  جدید با `version + 1` و کد اعتبارسنجی مستقل صادر می‌شود. اگر payload تغییری
+  نکرده باشد، همان نسخهٔ فعال برگردانده می‌شود (idempotent).
 
 ## API (خلاصه)
 
@@ -66,6 +79,8 @@ draft ──submit──▶ submitted ──approve──▶ approved ──publ
 | `PUT /api/grades/items` | مدیر/استاد درس |
 | `GET /api/grades/sheets`, `GET /api/grades/pending` | مدیر/استاد |
 | `PUT /api/grades/sheets/:id/scores` | استاد درس (draft/rejected) |
+| `DELETE /api/grades/sheets/:id/scores/:studentId/:itemId` | استاد درس (draft/rejected) |
+| `GET /api/grades/sheets/:id/history` | مدیر/استاد درس |
 | `POST /api/grades/sheets/:id/submit` | استاد درس |
 | `POST /api/grades/sheets/:id/approve|reject|request-change` | مدیر |
 | `POST /api/grades/sheets/:id/publish` | مدیر |
@@ -89,6 +104,8 @@ draft ──submit──▶ submitted ──approve──▶ approved ──publ
 - کلید از `TRANSCRIPT_SIGNING_SECRET` یا به‌صورت مشتق‌شده از `JWT_SECRET` ساخته
   می‌شود؛ هرگز با کلید JWT یا آپلود یکی نیست.
 - `verification_code` نمایشی و غیرحساس از هش امضا ساخته می‌شود (مثل `AB12-CD34-EF56`).
+  در کارنامه‌ها شمارهٔ نسخه هم به ورودی هش اضافه می‌شود تا نسخه‌های مختلف حتی با
+  payload یکسان کد یکتا داشته باشند.
 - `GET /api/transcripts/verify/:code` فقط اصالت، نام دانشجو، ترم و تاریخ صدور را
   برمی‌گرداند و هیچ نمره‌ای افشا نمی‌کند.
 - QR چاپی به همین endpoint اشاره می‌کند و به‌صورت تصویر PNG سمت سرور تولید می‌شود.
