@@ -172,6 +172,7 @@ const navGroups = [
     items: [
       { id: "students", label: "دانشجویان", icon: "bi-people" },
       { id: "courses", label: "درس‌ها و کلاس‌ها", icon: "bi-journal-bookmark" },
+      { id: "terms", label: "ترم‌های تحصیلی", icon: "bi-calendar-range" },
       { id: "sessions", label: "جلسات کلاس", icon: "bi-calendar3" },
       { id: "exams", label: "آزمون‌ها", icon: "bi-journal-check" },
     ],
@@ -196,7 +197,6 @@ const navGroups = [
       { id: "gradebook", label: "ثبت نمرات", icon: "bi-clipboard-data" },
       { id: "grade-approvals", label: "تأیید نمرات", icon: "bi-patch-check" },
       { id: "grade-analytics", label: "تحلیل نمرات", icon: "bi-graph-up" },
-      { id: "terms", label: "ترم‌های تحصیلی", icon: "bi-calendar-range" },
     ],
   },
   {
@@ -2142,14 +2142,18 @@ export default function App() {
     const normalizedTitle = String(course.title || "")
       .trim()
       .toLocaleLowerCase("fa-IR");
+    const targetTermId = course.termId || null;
+    // A course code/title only has to be unique inside its term, so the same
+    // subject may be offered again in a later term.
     if (
       courses.some(
         (item) =>
-          item.id.toLocaleUpperCase("en-US") === normalizedId ||
-          item.title.trim().toLocaleLowerCase("fa-IR") === normalizedTitle,
+          (item.termId || null) === targetTermId &&
+          (item.id.toLocaleUpperCase("en-US") === normalizedId ||
+            item.title.trim().toLocaleLowerCase("fa-IR") === normalizedTitle),
       )
     ) {
-      notify("کد یا نام این درس قبلاً ثبت شده است.");
+      notify("کد یا نام این درس در همین ترم قبلاً ثبت شده است.");
       return false;
     }
     const memberDatabaseIds = [
@@ -2173,6 +2177,12 @@ export default function App() {
         weekday: course.day || "",
         startTime: course.startTime || null,
         endTime: course.endTime || null,
+        termId: course.termId || null,
+        credits: Number(course.credits) || 3,
+        passingScore:
+          course.passingScore === "" || course.passingScore === undefined
+            ? 10
+            : Number(course.passingScore),
         studentIds: memberDatabaseIds,
       });
       await loadFromServer({ silent: true });
@@ -4571,6 +4581,15 @@ export default function App() {
               }}
               onNavigate={go}
               onImportCourses={importCoursesHandler}
+              onUpdateCourseMeta={async (courseId, payload) => {
+                try {
+                  await updateCourse(courseId, payload);
+                  await loadFromServer({ silent: true });
+                  notify("ترم و مشخصات درس به‌روزرسانی شد.");
+                } catch (error) {
+                  notify(error.message || "به‌روزرسانی درس انجام نشد.");
+                }
+              }}
             />
           )}
           {active === "sessions" && (
@@ -4633,7 +4652,7 @@ export default function App() {
           )}
           {active === "grade-approvals" && <GradeApprovals notify={notify} />}
           {active === "grade-analytics" && <GradeAnalytics notify={notify} />}
-          {active === "terms" && <AcademicTerms notify={notify} courses={courses} />}
+          {active === "terms" && <AcademicTerms notify={notify} />}
           {active === "manual" && (
             <ManualAttendance
               attendance={filteredAttendance}

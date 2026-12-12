@@ -1249,13 +1249,16 @@ const studentSchema = z.object({
   phone: z.string().trim().max(30).optional().default(""),
   status: z.enum(["active", "inactive"]).default("active"),
 });
-const courseSchema = z.object({
+// Base course fields carry no defaults so a partial update only touches the
+// keys the client actually sent. Zod applies inner defaults even after
+// `.partial()`, which used to wipe the room and weekday on every PATCH.
+const courseFields = {
   code: z.string().trim().min(1).max(30),
   title: z.string().trim().min(2).max(160),
   teacherName: z.string().trim().min(2).max(120),
   teacherId: z.string().uuid().nullable().optional(),
-  room: z.string().trim().max(80).optional().default(""),
-  weekday: z.string().trim().max(20).optional().default(""),
+  room: z.string().trim().max(80).optional(),
+  weekday: z.string().trim().max(20).optional(),
   startTime: z
     .string()
     .regex(/^\d{2}:\d{2}$/)
@@ -1270,8 +1273,15 @@ const courseSchema = z.object({
   credits: z.coerce.number().positive().max(60).optional(),
   passingScore: z.coerce.number().min(0).max(20).optional(),
   level: z.enum(["school", "faculty"]).optional(),
+  studentIds: z.array(id).max(1000).optional(),
+};
+const courseSchema = z.object({
+  ...courseFields,
+  room: z.string().trim().max(80).optional().default(""),
+  weekday: z.string().trim().max(20).optional().default(""),
   studentIds: z.array(id).max(1000).default([]),
 });
+const coursePatchSchema = z.object(courseFields).partial();
 const sessionSchema = z.object({
   courseId: id,
   date: z.string().date(),
@@ -5406,10 +5416,23 @@ app.post(
     const c = req.body;
     const teacher = await resolveCourseTeacher(req, c.teacherId, c.teacherName);
     const course = await withTransaction(async (client) => {
-      if (c.termId) {
+      // Only the faculty admin chooses a term. Courses created by a teacher fall
+      // back to the faculty's current term so their grades can still reach a
+      // transcript; the admin can change it later from the course card.
+      let termId = c.termId || null;
+      if (!termId && req.user.role === "teacher") {
+        const { rows: current } = await client.query(
+          `SELECT id FROM academic_terms
+            WHERE organization_id = $1 AND is_current = true
+            ORDER BY created_at DESC LIMIT 1`,
+          [req.user.org],
+        );
+        termId = current[0]?.id || null;
+      }
+      if (termId) {
         const { rows: terms } = await client.query(
           `SELECT id FROM academic_terms WHERE id = $1 AND organization_id = $2`,
-          [c.termId, req.user.org],
+          [termId, req.user.org],
         );
         if (!terms[0])
           throw Object.assign(new Error("ترم انتخابی معتبر نیست."), { status: 422 });
@@ -5426,7 +5449,7 @@ app.post(
           c.weekday || null,
           c.startTime || null,
           c.endTime || null,
-          c.termId || null,
+          termId,
           c.credits ?? 3,
           c.passingScore ?? 10,
           c.level || "faculty",
@@ -5455,7 +5478,7 @@ app.post(
 app.patch(
   "/api/courses/:courseId",
   authorize("admin", "teacher"),
-  validate(courseSchema.partial()),
+  validate(coursePatchSchema),
   asyncRoute(async (req, res) => {
     const c = { ...req.body };
     // Teachers can only edit their own courses and cannot reassign them. Admins
@@ -8062,6 +8085,15 @@ app.post(
         .json({ message: "حداکثر ۵۰۰ درس در هر ایمپورت مجاز است." });
     const result = { created: 0, errors: [] };
     await withTransaction(async (client) => {
+      // Imported courses belong to the current term unless a row names one, so
+      // they are immediately usable in the transcript.
+      const { rows: currentTerms } = await client.query(
+        `SELECT id FROM academic_terms
+          WHERE organization_id = $1 AND is_current = true
+          ORDER BY created_at DESC LIMIT 1`,
+        [req.user.org],
+      );
+      const currentTermId = currentTerms[0]?.id || null;
       for (const [index, row] of rows.entries()) {
         const parsed = courseSchema.omit({ studentIds: true }).safeParse(row);
         if (!parsed.success) {
@@ -8082,9 +8114,17 @@ app.post(
             [req.user.org, data.teacherName],
           );
           const teacherUserId = owner.rows.length === 1 ? owner.rows[0].id : null;
+          let termId = data.termId || currentTermId;
+          if (termId) {
+            const { rows: termRows } = await client.query(
+              `SELECT id FROM academic_terms WHERE id = $1 AND organization_id = $2`,
+              [termId, req.user.org],
+            );
+            if (!termRows[0]) termId = currentTermId;
+          }
           await client.query(
-            `INSERT INTO courses (organization_id, code, title, teacher_name, teacher_user_id, room, weekday, start_time, end_time)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            `INSERT INTO courses (organization_id, code, title, teacher_name, teacher_user_id, room, weekday, start_time, end_time, term_id, credits, passing_score, level)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
             [
               req.user.org,
               data.code,
@@ -8095,6 +8135,10 @@ app.post(
               data.weekday || null,
               data.startTime || null,
               data.endTime || null,
+              termId,
+              data.credits ?? 3,
+              data.passingScore ?? 10,
+              data.level || "faculty",
             ],
           );
           result.created += 1;

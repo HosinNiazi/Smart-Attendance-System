@@ -21,7 +21,6 @@ import {
   saveGradeScores,
   submitGradeSheet,
   updateAcademicTerm,
-  updateCourse,
 } from "../api/client.js";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -122,7 +121,7 @@ function RiskBadge({ risk }) {
 
 /* ------------------------------- term setup ------------------------------- */
 
-export function AcademicTerms({ notify, courses = [] }) {
+export function AcademicTerms({ notify }) {
   const [terms, setTerms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({
@@ -130,12 +129,6 @@ export function AcademicTerms({ notify, courses = [] }) {
     title: "",
     level: "faculty",
     isCurrent: false,
-  });
-  const [assign, setAssign] = useState({
-    courseId: "",
-    termId: "",
-    credits: 3,
-    passingScore: 10,
   });
 
   async function load() {
@@ -181,31 +174,13 @@ export function AcademicTerms({ notify, courses = [] }) {
     }
   }
 
-  async function assignCourse(event) {
-    event.preventDefault();
-    if (!assign.courseId || !assign.termId) {
-      notify?.("درس و ترم را انتخاب کنید.");
-      return;
-    }
-    try {
-      await updateCourse(assign.courseId, {
-        termId: assign.termId,
-        credits: Number(assign.credits),
-        passingScore: Number(assign.passingScore),
-      });
-      notify?.("درس به ترم متصل شد.");
-    } catch (error) {
-      notify?.(error.message || "اتصال درس به ترم انجام نشد.");
-    }
-  }
-
   return (
     <div className="grades-page">
       <header className="grades-hero">
         <div>
           <span className="grades-eyebrow"><i /> تقویم آموزشی</span>
           <h1>ترم‌های تحصیلی</h1>
-          <p>هر درس به یک ترم متصل می‌شود تا کارنامهٔ چندترمی و معدل وزن‌دار درست محاسبه شود.</p>
+          <p>ترم‌ها را اینجا تعریف کنید؛ هنگام ساخت درس در بخش «درس‌ها و کلاس‌ها» ترم، واحد و حد قبولی آن را انتخاب می‌کنید.</p>
         </div>
         <span className="grades-hero-mark"><Icon name="bi-calendar-range" /></span>
       </header>
@@ -308,78 +283,6 @@ export function AcademicTerms({ notify, courses = [] }) {
             </table>
           </div>
         )}
-      </section>
-
-      <section className="content-card">
-        <div className="grade-section-head">
-          <h2>اتصال درس به ترم</h2>
-          <small>برای کارنامه، هر درس باید ترم و واحد داشته باشد.</small>
-        </div>
-        <form className="grade-term-form" onSubmit={assignCourse}>
-          <label className="form-label">
-            درس
-            <select
-              className="form-select"
-              value={assign.courseId}
-              onChange={(event) => {
-                const course = courses.find((item) => item.databaseId === event.target.value);
-                setAssign({
-                  ...assign,
-                  courseId: event.target.value,
-                  credits: course?.credits ?? 3,
-                  passingScore: course?.passingScore ?? 10,
-                  termId: course?.termId || assign.termId,
-                });
-              }}
-            >
-              <option value="">انتخاب درس…</option>
-              {courses.filter((course) => course.databaseId).map((course) => (
-                <option key={course.databaseId} value={course.databaseId}>
-                  {course.title} {course.termId ? "(متصل)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="form-label">
-            ترم
-            <select
-              className="form-select"
-              value={assign.termId}
-              onChange={(event) => setAssign({ ...assign, termId: event.target.value })}
-            >
-              <option value="">انتخاب ترم…</option>
-              {terms.map((term) => (
-                <option key={term.id} value={term.id}>{term.title}</option>
-              ))}
-            </select>
-          </label>
-          <label className="form-label">
-            واحد
-            <input
-              type="number"
-              min="0.5"
-              step="0.5"
-              className="form-control"
-              value={assign.credits}
-              onChange={(event) => setAssign({ ...assign, credits: event.target.value })}
-            />
-          </label>
-          <label className="form-label">
-            حد قبولی
-            <input
-              type="number"
-              min="0"
-              max="20"
-              step="0.25"
-              className="form-control"
-              value={assign.passingScore}
-              onChange={(event) => setAssign({ ...assign, passingScore: event.target.value })}
-            />
-          </label>
-          <button className="btn btn-primary" type="submit">
-            <Icon name="bi-link-45deg" /> اتصال
-          </button>
-        </form>
       </section>
     </div>
   );

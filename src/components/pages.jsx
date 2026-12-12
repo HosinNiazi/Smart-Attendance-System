@@ -13,7 +13,7 @@ import { StudentTranscript, StudentGradeAnalysis } from "./Grades.jsx";
 import { HelpChat } from "../help/HelpChat.jsx";
 import MfaSettings from "./MfaSettings.jsx";
 import { PwaInstallButton } from "./PwaInstall.jsx";
-import { facultyMfaEndpoints } from "../api/client.js";
+import { facultyMfaEndpoints, fetchAcademicTerms } from "../api/client.js";
 import {
   CLASSROOM_SCAN_INTERVAL_MS,
   FACE_MATCH_DISTANCE,
@@ -830,10 +830,18 @@ export function Courses({
   onAssignTeacher,
   onPlanCourse,
   onImportCourses,
+  onUpdateCourseMeta,
 }) {
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [assignTeacherFor, setAssignTeacherFor] = useState("");
+  const [terms, setTerms] = useState([]);
+  const [termEditFor, setTermEditFor] = useState("");
+  const [termDraft, setTermDraft] = useState({
+    termId: "",
+    credits: 3,
+    passingScore: 10,
+  });
   const [courseForm, setCourseForm] = useState({
     id: "",
     title: "",
@@ -844,8 +852,32 @@ export function Courses({
     endTime: "12:00",
     room: "",
     studentIds: [],
+    termId: "",
+    credits: 3,
+    passingScore: 10,
   });
   const [courseFormError, setCourseFormError] = useState("");
+  // Terms are managed by the faculty admin; the course form only reads them.
+  useEffect(() => {
+    let active = true;
+    fetchAcademicTerms()
+      .then((result) => {
+        if (!active) return;
+        const list = result.terms || [];
+        setTerms(list);
+        const current = list.find((term) => term.isCurrent) || list[0];
+        if (current)
+          setCourseForm((form) =>
+            form.termId ? form : { ...form, termId: current.id },
+          );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const termTitle = (termId) =>
+    terms.find((term) => term.id === termId)?.title || "";
   const updateCourseForm = (key, value) =>
     setCourseForm((current) => ({ ...current, [key]: value }));
   const submitCourse = async (event) => {
@@ -859,6 +891,8 @@ export function Courses({
     };
     if (!course.id || !course.title || !course.teacher || !course.room)
       return setCourseFormError("کد درس، نام درس، استاد و کلاس را کامل کنید.");
+    if (canAssignTeacher && terms.length > 0 && !course.termId)
+      return setCourseFormError("ترم تحصیلی این درس را انتخاب کنید.");
     if (course.startTime >= course.endTime)
       return setCourseFormError("ساعت پایان باید بعد از ساعت شروع باشد.");
     if (!course.studentIds.length)
@@ -879,6 +913,9 @@ export function Courses({
       endTime: "12:00",
       room: "",
       studentIds: [],
+      termId: terms.find((term) => term.isCurrent)?.id || "",
+      credits: 3,
+      passingScore: 10,
     });
     setCourseFormError("");
     setShowCourseForm(false);
@@ -1067,6 +1104,58 @@ export function Courses({
                 required
               />
             </label>
+            {canAssignTeacher && (
+              <label className="form-label">
+                ترم تحصیلی
+                <Select
+                  className="form-select"
+                  value={courseForm.termId}
+                  onChange={(event) =>
+                    updateCourseForm("termId", event.target.value)
+                  }
+                >
+                  <option value="">— بدون ترم —</option>
+                  {terms.map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.title}
+                      {term.isClosed ? " (بسته)" : ""}
+                    </option>
+                  ))}
+                </Select>
+                <small className="course-field-hint">
+                  {terms.length
+                    ? "این درس در کارنامهٔ ترم انتخابی محاسبه می‌شود."
+                    : "هنوز ترمی ثبت نشده؛ ابتدا از «ترم‌های تحصیلی» یک ترم بسازید."}
+                </small>
+              </label>
+            )}
+            <label className="form-label">
+              تعداد واحد
+              <input
+                className="form-control"
+                type="number"
+                min="0.5"
+                step="0.5"
+                value={courseForm.credits}
+                onChange={(event) =>
+                  updateCourseForm("credits", event.target.value)
+                }
+              />
+            </label>
+            <label className="form-label">
+              حد قبولی
+              <input
+                className="form-control"
+                type="number"
+                min="0"
+                max="20"
+                step="0.25"
+                value={courseForm.passingScore}
+                onChange={(event) =>
+                  updateCourseForm("passingScore", event.target.value)
+                }
+              />
+            </label>
           </div>
           <fieldset className="course-student-picker">
             <legend>دانشجویان این کلاس</legend>
@@ -1183,7 +1272,109 @@ export function Courses({
                     </label>
                   )
                 )}
+                {canAssignTeacher && c.databaseId && (
+                  termEditFor === c.id ? (
+                    <div className="course-term-editor">
+                      <label>
+                        ترم تحصیلی
+                        <Select
+                          className="form-select"
+                          value={termDraft.termId}
+                          onChange={(event) =>
+                            setTermDraft({ ...termDraft, termId: event.target.value })
+                          }
+                        >
+                          <option value="">— بدون ترم —</option>
+                          {terms.map((term) => (
+                            <option key={term.id} value={term.id}>
+                              {term.title}
+                              {term.isClosed ? " (بسته)" : ""}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                      <div className="course-term-editor-row">
+                        <label>
+                          تعداد واحد
+                          <input
+                            className="form-control"
+                            type="number"
+                            min="0.5"
+                            step="0.5"
+                            value={termDraft.credits}
+                            onChange={(event) =>
+                              setTermDraft({ ...termDraft, credits: event.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          حد قبولی
+                          <input
+                            className="form-control"
+                            type="number"
+                            min="0"
+                            max="20"
+                            step="0.25"
+                            value={termDraft.passingScore}
+                            onChange={(event) =>
+                              setTermDraft({
+                                ...termDraft,
+                                passingScore: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <div className="course-term-editor-actions">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          type="button"
+                          onClick={async () => {
+                            await onUpdateCourseMeta?.(c.databaseId, {
+                              termId: termDraft.termId || null,
+                              credits: Number(termDraft.credits) || 3,
+                              passingScore:
+                                termDraft.passingScore === ""
+                                  ? 10
+                                  : Number(termDraft.passingScore),
+                            });
+                            setTermEditFor("");
+                          }}
+                        >
+                          ذخیره
+                        </button>
+                        <button
+                          className="btn btn-light-outline btn-sm"
+                          type="button"
+                          onClick={() => setTermEditFor("")}
+                        >
+                          انصراف
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="course-teacher-edit"
+                      onClick={() => {
+                        setTermEditFor(c.id);
+                        setTermDraft({
+                          termId: c.termId || "",
+                          credits: c.credits ?? 3,
+                          passingScore: c.passingScore ?? 10,
+                        });
+                      }}
+                    >
+                      <Icon name="bi-calendar-range" />{" "}
+                      {c.termId ? "تغییر ترم / واحد" : "تعیین ترم و واحد"}
+                    </button>
+                  )
+                )}
                 <div className="course-detail">
+                  <span className={c.termId ? "" : "course-term-missing"}>
+                    <Icon name="bi-calendar-range" />
+                    {termTitle(c.termId) || "بدون ترم"}
+                  </span>
                   <span>
                     <Icon name="bi-clock" />
                     {c.time}
@@ -1195,6 +1386,10 @@ export function Courses({
                   <span>
                     <Icon name="bi-people" />
                     {c.count.toLocaleString("fa-IR")} دانشجو
+                  </span>
+                  <span>
+                    <Icon name="bi-award" />
+                    {Number(c.credits ?? 3).toLocaleString("fa-IR")} واحد
                   </span>
                 </div>
                 <button
