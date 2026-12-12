@@ -10,6 +10,7 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json ./
 COPY migrations ./migrations
 COPY models ./models
+COPY assets ./assets
 COPY src ./src
 USER node
 EXPOSE 8080

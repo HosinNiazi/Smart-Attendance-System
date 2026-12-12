@@ -43,6 +43,7 @@ import {
 } from "./permissions.js";
 import { registerGradeRoutes } from "./gradesRoutes.js";
 import { verifyPayload } from "./transcriptSignature.js";
+import { verifyPayloadPki, publicKeyDetails } from "./pki.js";
 import {
   DEFAULT_FACE_MAX_DISTANCE,
   DEFAULT_FACE_MIN_MARGIN,
@@ -2094,7 +2095,24 @@ app.get(
         valid: false,
         message: "کارنامه‌ای با این کد پیدا نشد.",
       });
-    const valid = verifyPayload(row.payload, row.signature, transcriptSigningKey);
+    const hmacValid = verifyPayload(
+      row.payload,
+      row.signature,
+      transcriptSigningKey,
+    );
+    let pkiValid = null;
+    if (row.pki_signature && row.pki_key_id) {
+      const { rows: keyRows } = await pool.query(
+        `SELECT kid, algorithm, public_key FROM pki_keys WHERE kid = $1`,
+        [row.pki_key_id],
+      );
+      pkiValid = keyRows[0]
+        ? verifyPayloadPki(row.payload, row.pki_signature, keyRows[0].public_key)
+        : false;
+    }
+    // Both signatures must pass. Older transcripts (issued before PKI) are
+    // still valid through their HMAC signature alone.
+    const valid = hmacValid && pkiValid !== false;
     const payload = row.payload || {};
     res.json({
       valid,
@@ -2103,9 +2121,54 @@ app.get(
       studentNumber: payload.student?.studentNumber || null,
       term: payload.term?.title || null,
       issuedAt: row.issued_at,
+      version: row.version || 1,
+      status: row.status || "active",
+      signatureAlgorithm: row.pki_algorithm || "HMAC-SHA256",
+      keyId: row.pki_key_id || null,
+      pkiValid,
+      correctionReason: row.correction_reason || null,
       message: valid
         ? "این کارنامه معتبر و بدون تغییر است."
         : "امضای این کارنامه معتبر نیست.",
+    });
+  }),
+);
+
+// The public half of the transcript signing key. Anyone can fetch it to verify a
+// signed transcript independently (`openssl dgst -sha256 -verify ...`).
+app.get(
+  "/api/transcripts/public-key",
+  rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  asyncRoute(async (_req, res) => {
+    const { rows } = await pool.query(
+      `SELECT kid, algorithm, public_key, created_at
+         FROM pki_keys WHERE retired_at IS NULL
+        ORDER BY created_at DESC LIMIT 1`,
+    );
+    const key = rows[0];
+    if (!key)
+      return res.status(404).json({
+        available: false,
+        message: "کلید امضای فعالی ثبت نشده است.",
+      });
+    const details = publicKeyDetails({
+      kid: key.kid,
+      algorithm: key.algorithm,
+      publicKey: key.public_key,
+    });
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({
+      available: true,
+      kid: details.kid,
+      algorithm: details.algorithm,
+      fingerprint: details.fingerprint,
+      publicKey: details.publicKey,
+      createdAt: key.created_at,
     });
   }),
 );
@@ -4622,6 +4685,7 @@ app.get(
       await Promise.all([
         pool.query(
           `SELECT st.id, st.student_number AS "studentNumber", st.full_name AS "fullName", st.major, st.term, st.phone, st.status,
+                  st.academic_status AS "academicStatus",
                   ${STUDENT_HAS_ACCOUNT_SQL} AS "hasAccount"
              FROM students st WHERE st.organization_id=$1${studentScope} ORDER BY st.full_name`,
           params,
@@ -4710,6 +4774,7 @@ app.get(
     }
     const { rows } = await pool.query(
       `SELECT st.id, st.student_number AS "studentNumber", st.full_name AS "fullName", st.major, st.term, st.phone, st.status,
+              st.academic_status AS "academicStatus",
               ${STUDENT_HAS_ACCOUNT_SQL} AS "hasAccount",
               (SELECT u.email FROM users u
                 WHERE u.organization_id = st.organization_id

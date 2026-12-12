@@ -6,6 +6,7 @@ import './styles.css';
 import './styles-home.css';
 import './styles-grades.css';
 import App from './App.jsx';
+import VerifyTranscript from './components/VerifyTranscript.jsx';
 import { AppErrorBoundary } from './components/shared.jsx';
 import { ConfirmProvider } from './components/confirm.jsx';
 import { DialogA11y } from './components/dialog-a11y.jsx';
@@ -19,13 +20,21 @@ try {
   document.documentElement.dataset.theme = 'light';
 }
 
+const isPublicVerify =
+  typeof window !== 'undefined' &&
+  /^\/verify(\/|$)/i.test(window.location.pathname);
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <AppErrorBoundary>
-      <ConfirmProvider>
-        <App />
-        <DialogA11y />
-      </ConfirmProvider>
+      {isPublicVerify ? (
+        <VerifyTranscript />
+      ) : (
+        <ConfirmProvider>
+          <App />
+          <DialogA11y />
+        </ConfirmProvider>
+      )}
     </AppErrorBoundary>
   </StrictMode>,
 );

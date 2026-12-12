@@ -623,6 +623,89 @@ export function verifyTranscript(code) {
   return api(`/transcripts/verify/${encodeURIComponent(code)}`);
 }
 
+// ---- package 3: objections, corrections, re-issue, PDF, academic status ----
+export function fetchGradeObjections(status) {
+  return api(withQuery('/grade-objections', { status }));
+}
+export function fetchMyGradeObjections() {
+  return api('/grade-objections/mine');
+}
+export function createGradeObjection(payload) {
+  return api('/grade-objections', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+export function reviewGradeObjection(objectionId, payload) {
+  return api(`/grade-objections/${objectionId}/review`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+export function correctGradeSheet(sheetId, payload) {
+  return api(`/grades/sheets/${sheetId}/correct`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+export function fetchTranscriptHistory(studentId, termId) {
+  return api(withQuery(`/transcripts/student/${studentId}/history`, { termId }));
+}
+export function reissueTranscript(studentId, termId, reason) {
+  return api(`/transcripts/student/${studentId}/reissue`, {
+    method: 'POST',
+    body: JSON.stringify({ termId, reason }),
+  });
+}
+export function updateAcademicStatus(studentId, status, note) {
+  return api(`/students/${studentId}/academic-status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, note }),
+  });
+}
+export function fetchTranscriptPublicKey() {
+  return api('/transcripts/public-key');
+}
+
+async function downloadTranscriptFile(path, filename) {
+  const token = getApiToken();
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new Error('ارتباط با سرور برقرار نشد. اتصال خود را بررسی کنید.');
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.message || 'دریافت فایل PDF انجام نشد.');
+  }
+  if (typeof document === 'undefined') return response.blob();
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+  return blob;
+}
+export function downloadMyTranscriptPdf(termId, filename = 'transcript.pdf') {
+  return downloadTranscriptFile(
+    `/transcripts/mine/${termId}/pdf`,
+    filename,
+  );
+}
+export function downloadStudentTranscriptPdf(studentId, termId, filename = 'transcript.pdf') {
+  return downloadTranscriptFile(
+    withQuery(`/transcripts/student/${studentId}/pdf`, { termId }),
+    filename,
+  );
+}
+
 // ---- platform (super admin) ----
 // The control-plane token lives in its own storage key so "entering" a faculty
 // never destroys the platform session. The impersonation token replaces the

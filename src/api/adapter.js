@@ -77,6 +77,7 @@ export function adaptBootstrap(data) {
       term: student.term || "",
       phone: student.phone || "",
       status: student.status === "inactive" ? "غیرفعال" : "فعال",
+      academicStatus: student.academicStatus || "active",
       databaseId: student.id,
       faceImages,
       faceImage: faceImages[0] || "",

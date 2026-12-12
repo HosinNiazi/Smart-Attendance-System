@@ -195,6 +195,11 @@ export function permissionForRequest(method, rawPath) {
   if (path.startsWith("/api/academic-terms"))
     return isRead ? "courses.view" : "courses.manage";
 
+  if (path.startsWith("/api/grade-objections")) {
+    if (path.endsWith("/review")) return "objections.manage";
+    return isRead ? "objections.view" : "objections.manage";
+  }
+
   if (path.startsWith("/api/grades/analytics")) return "analytics.grades.view";
   if (path.startsWith("/api/grades")) {
     if (
@@ -203,12 +208,15 @@ export function permissionForRequest(method, rawPath) {
       path.endsWith("/request-change")
     )
       return "grades.approve";
-    if (path.endsWith("/publish")) return "grades.publish";
+    if (path.endsWith("/publish") || path.endsWith("/correct")) return "grades.publish";
     return isRead ? "grades.view" : "grades.manage";
   }
 
   // Public transcript verification is intentionally unauthenticated.
   if (path.startsWith("/api/transcripts/verify/")) return null;
+  if (path.startsWith("/api/transcripts/public-key")) return null;
+  if (path.startsWith("/api/transcripts/student/") && path.endsWith("/reissue"))
+    return "grades.publish";
   if (path.startsWith("/api/transcripts")) return "transcripts.view";
 
   if (path.startsWith("/api/exams")) {

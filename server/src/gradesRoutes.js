@@ -24,6 +24,13 @@ import {
   makeVerificationCode,
   signPayload,
 } from "./transcriptSignature.js";
+import {
+  getActiveSigningKey,
+  publicKeyDetails,
+  signPayloadPki,
+  verifyPayloadPki,
+} from "./pki.js";
+import { renderTranscriptPdf } from "./transcriptPdf.js";
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -204,14 +211,14 @@ export function registerGradeRoutes(app, deps) {
     return rows[0];
   }
 
-  async function loadSheetDetail(sheetRow, course) {
+  async function loadSheetDetail(sheetRow, course, executor = pool) {
     const [{ rows: itemRows }, { rows: studentRows }, { rows: scoreRows }, { rows: examRows }] =
       await Promise.all([
-        pool.query(
+        executor.query(
           `SELECT * FROM grade_items WHERE course_id = $1 ORDER BY position, created_at`,
           [course.id],
         ),
-        pool.query(
+        executor.query(
           `SELECT st.id, st.student_number, st.full_name, st.major
              FROM course_students cs
              JOIN students st ON st.id = cs.student_id
@@ -219,7 +226,7 @@ export function registerGradeRoutes(app, deps) {
             ORDER BY st.full_name`,
           [course.id],
         ),
-        pool.query(
+        executor.query(
           `SELECT sg.grade_item_id, sg.student_id, sg.score,
                   sg.confirmed_by_teacher, sg.source
              FROM student_grades sg
@@ -227,7 +234,7 @@ export function registerGradeRoutes(app, deps) {
             WHERE gi.course_id = $1`,
           [course.id],
         ),
-        pool.query(
+        executor.query(
           `SELECT id, title FROM exams WHERE course_id = $1 ORDER BY available_from DESC`,
           [course.id],
         ),
@@ -284,6 +291,58 @@ export function registerGradeRoutes(app, deps) {
       scores,
       computed,
       exams: examRows,
+    };
+  }
+
+  /**
+   * Build the immutable snapshot that gets signed and stored on a published
+   * sheet. Shared by first publication and official corrections so both paths
+   * produce exactly the same structure.
+   */
+  function buildSheetSnapshot(course, detail, version, publishedAt, orgId) {
+    return {
+      version,
+      organizationId: orgId,
+      publishedAt,
+      course: {
+        id: course.id,
+        code: course.code,
+        title: course.title,
+        credits: Number(course.credits),
+        passingScore: Number(course.passing_score),
+        teacherName: course.teacher_name,
+      },
+      term: course.term_id
+        ? { id: course.term_id, code: course.term_code, title: course.term_title }
+        : null,
+      items: detail.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+        weight: item.weight,
+        maxScore: item.maxScore,
+      })),
+      students: detail.students.map((student) => {
+        const computed = detail.computed.find((row) => row.studentId === student.id);
+        return {
+          studentId: student.id,
+          studentNumber: student.studentNumber,
+          fullName: student.fullName,
+          scores: detail.items.map((item) => ({
+            itemId: item.id,
+            title: item.title,
+            score:
+              detail.scores.find(
+                (row) => row.studentId === student.id && row.itemId === item.id,
+              )?.score ?? null,
+          })),
+          average: computed?.average ?? null,
+          passed:
+            computed?.average == null
+              ? null
+              : computed.average >= Number(course.passing_score),
+        };
+      }),
     };
   }
 
@@ -1450,60 +1509,35 @@ export function registerGradeRoutes(app, deps) {
         throw httpError(409, "فقط برگهٔ تأییدشده قابل انتشار است.");
       const detail = await loadSheetDetail(sheet, course);
       const publishedAt = new Date().toISOString();
-      const snapshot = {
-        version: Number(sheet.version) + 1,
-        organizationId: req.user.org,
+      const nextVersion = Number(sheet.version) + 1;
+      const snapshot = buildSheetSnapshot(
+        course,
+        detail,
+        nextVersion,
         publishedAt,
-        course: {
-          id: course.id,
-          code: course.code,
-          title: course.title,
-          credits: Number(course.credits),
-          passingScore: Number(course.passing_score),
-          teacherName: course.teacher_name,
-        },
-        term: course.term_id
-          ? { id: course.term_id, code: course.term_code, title: course.term_title }
-          : null,
-        items: detail.items.map((item) => ({
-          id: item.id,
-          title: item.title,
-          kind: item.kind,
-          weight: item.weight,
-          maxScore: item.maxScore,
-        })),
-        students: detail.students.map((student) => {
-          const computed = detail.computed.find((row) => row.studentId === student.id);
-          return {
-            studentId: student.id,
-            studentNumber: student.studentNumber,
-            fullName: student.fullName,
-            scores: detail.items.map((item) => ({
-              itemId: item.id,
-              title: item.title,
-              score:
-                detail.scores.find(
-                  (row) => row.studentId === student.id && row.itemId === item.id,
-                )?.score ?? null,
-            })),
-            average: computed?.average ?? null,
-            passed:
-              computed?.average == null
-                ? null
-                : computed.average >= Number(course.passing_score),
-          };
-        }),
-      };
+        req.user.org,
+      );
       const signature = signPayload(snapshot, signingKey);
-      const verificationCode = makeVerificationCode(signature);
+      const verificationCode = makeVerificationCode(`${signature}:v${nextVersion}`);
+      const pki = await getActiveSigningKey(pool, signingKey);
+      const pkiSignature = signPayloadPki(snapshot, pki.privateKey);
       await withTransaction(async (client) => {
         const { rowCount } = await client.query(
           `UPDATE grade_sheets
               SET status = 'published', published_at = now(),
                   version = version + 1, snapshot = $1, signature = $2,
-                  verification_code = $3, updated_at = now()
-            WHERE id = $4 AND status = 'approved'`,
-          [snapshot, signature, verificationCode, sheet.id],
+                  verification_code = $3, pki_signature = $4,
+                  pki_key_id = $5, pki_algorithm = $6, updated_at = now()
+            WHERE id = $7 AND status = 'approved'`,
+          [
+            snapshot,
+            signature,
+            verificationCode,
+            pkiSignature,
+            pki.kid,
+            pki.algorithm,
+            sheet.id,
+          ],
         );
         if (!rowCount)
           throw httpError(409, "وضعیت برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
@@ -1521,7 +1555,491 @@ export function registerGradeRoutes(app, deps) {
           });
         }
       });
-      res.json({ ok: true, verificationCode, version: snapshot.version });
+      res.json({
+        ok: true,
+        verificationCode,
+        version: snapshot.version,
+        pki: { kid: pki.kid, algorithm: pki.algorithm },
+      });
+    }),
+  );
+
+  /* ---------------------- official correction / re-publish ------------------ */
+
+  const correctionSchema = z.object({
+    reason: z.string().trim().min(5).max(2000),
+    changes: z
+      .array(
+        z.object({
+          studentId: id,
+          itemId: id,
+          score: z.coerce.number().min(0).max(1000).nullable(),
+        }),
+      )
+      .min(1)
+      .max(500),
+  });
+
+  /**
+   * Apply an official correction to a published sheet and re-sign it as a new
+   * snapshot version. Runs inside the caller's transaction so the score change,
+   * correction history and new signature are atomic. Published grades are never
+   * edited in place: a new snapshot version is written and the old one remains
+   * only in the transcript archive.
+   */
+  async function applyOfficialCorrection(client, { orgId, userId, sheet, course, changes, reason }) {
+    if (sheet.status !== "published")
+      throw httpError(409, "اصلاح رسمی فقط روی برگهٔ منتشرشده امکان‌پذیر است.");
+    const { rows: itemRows } = await client.query(
+      `SELECT id, title, max_score FROM grade_items WHERE course_id = $1`,
+      [course.id],
+    );
+    const items = new Map(itemRows.map((row) => [row.id, row]));
+    const { rows: studentRows } = await client.query(
+      `SELECT st.id, st.full_name
+         FROM course_students cs
+         JOIN students st ON st.id = cs.student_id
+        WHERE cs.course_id = $1`,
+      [course.id],
+    );
+    const students = new Map(studentRows.map((row) => [row.id, row.full_name]));
+
+    const affected = new Set();
+    for (const change of changes) {
+      const item = items.get(change.itemId);
+      if (!item) throw httpError(422, "یکی از مؤلفه‌ها به این درس تعلق ندارد.");
+      if (!students.has(change.studentId))
+        throw httpError(422, "یکی از دانشجویان در این درس ثبت‌نام نشده است.");
+      if (change.score !== null && Number(change.score) > Number(item.max_score))
+        throw httpError(422, `نمرهٔ «${item.title}» نمی‌تواند از سقف آن بیشتر باشد.`);
+      const { rows: oldRows } = await client.query(
+        `SELECT score FROM student_grades WHERE grade_item_id = $1 AND student_id = $2`,
+        [change.itemId, change.studentId],
+      );
+      const oldScore = oldRows[0]?.score ?? null;
+      if (change.score === null) {
+        await client.query(
+          `DELETE FROM student_grades WHERE grade_item_id = $1 AND student_id = $2`,
+          [change.itemId, change.studentId],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO student_grades
+             (organization_id, grade_item_id, student_id, score, source,
+              confirmed_by_teacher, entered_by, updated_by)
+           VALUES ($1,$2,$3,$4,'manual',true,$5,$5)
+           ON CONFLICT (grade_item_id, student_id)
+           DO UPDATE SET score = EXCLUDED.score, source = 'manual',
+                         confirmed_by_teacher = true,
+                         updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [orgId, change.itemId, change.studentId, change.score, userId],
+        );
+      }
+      await recordScoreHistory(client, {
+        orgId,
+        courseId: course.id,
+        itemId: change.itemId,
+        itemTitle: item.title,
+        studentId: change.studentId,
+        studentName: students.get(change.studentId),
+        oldScore,
+        newScore: change.score,
+        action: "correction",
+        userId,
+      });
+      affected.add(change.studentId);
+    }
+
+    const detail = await loadSheetDetail(sheet, course, client);
+    const nextVersion = Number(sheet.version) + 1;
+    const publishedAt = new Date().toISOString();
+    const snapshot = buildSheetSnapshot(
+      course,
+      detail,
+      nextVersion,
+      publishedAt,
+      orgId,
+    );
+    const signature = signPayload(snapshot, signingKey);
+    const verificationCode = makeVerificationCode(
+      `${signature}:c${nextVersion}:${Date.now()}`,
+    );
+    const pki = await getActiveSigningKey(client, signingKey);
+    const pkiSignature = signPayloadPki(snapshot, pki.privateKey);
+    const { rowCount } = await client.query(
+      `UPDATE grade_sheets
+          SET snapshot = $1, signature = $2, verification_code = $3,
+              pki_signature = $4, pki_key_id = $5, pki_algorithm = $6,
+              version = version + 1, published_at = now(), updated_at = now()
+        WHERE id = $7 AND organization_id = $8 AND status = 'published'
+          AND version = $9`,
+      [
+        snapshot,
+        signature,
+        verificationCode,
+        pkiSignature,
+        pki.kid,
+        pki.algorithm,
+        sheet.id,
+        orgId,
+        sheet.version,
+      ],
+    );
+    if (!rowCount)
+      throw httpError(409, "برگه هم‌زمان تغییر کرده است؛ صفحه را بازخوانی کنید.");
+    await audit(client, orgId, userId, "correct", "grade_sheet", sheet.id, {
+      course: course.title,
+      reason,
+      changes: changes.length,
+      version: nextVersion,
+    });
+    return {
+      version: nextVersion,
+      verificationCode,
+      affectedStudents: [...affected],
+      pki: { kid: pki.kid, algorithm: pki.algorithm },
+    };
+  }
+
+  /** Re-issue the active transcript of every affected student, if one exists. */
+  async function reissueAffectedTranscripts(orgId, termId, studentIds, reason, issuedBy) {
+    if (!termId || !studentIds.length) return 0;
+    const { rows } = await pool.query(
+      `SELECT DISTINCT student_id FROM transcripts
+        WHERE organization_id = $1 AND term_id = $2 AND status = 'active'
+          AND student_id = ANY($3::uuid[])`,
+      [orgId, termId, studentIds],
+    );
+    let issued = 0;
+    for (const row of rows) {
+      try {
+        await ensureTranscript(orgId, row.student_id, termId, issuedBy, {
+          force: true,
+          reason,
+        });
+        issued += 1;
+      } catch (error) {
+        console.warn("[transcripts] auto re-issue failed:", error.message);
+      }
+    }
+    return issued;
+  }
+
+  app.post(
+    "/api/grades/sheets/:sheetId/correct",
+    authorize("admin"),
+    validate(correctionSchema),
+    asyncRoute(async (req, res) => {
+      const sheetRow = await loadSheetRow(pool, req.params.sheetId, req.user.org);
+      const course = await loadCourse(req, sheetRow.course_id);
+      const reason = `اصلاح رسمی: ${req.body.reason}`;
+      const result = await withTransaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT * FROM grade_sheets WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+          [sheetRow.id, req.user.org],
+        );
+        const sheet = rows[0];
+        if (!sheet) throw httpError(404, "برگهٔ نمره پیدا نشد.");
+        return applyOfficialCorrection(client, {
+          orgId: req.user.org,
+          userId: req.user.sub,
+          sheet,
+          course,
+          changes: req.body.changes,
+          reason: req.body.reason,
+        });
+      });
+      const reissued = await reissueAffectedTranscripts(
+        req.user.org,
+        sheetRow.term_id,
+        result.affectedStudents,
+        reason,
+        req.user.sub,
+      );
+      for (const studentId of result.affectedStudents) {
+        const users = await studentUserIds(req.user.org, studentId);
+        await notifyUsers(req.user.org, users, {
+          type: "grade",
+          title: "نمرهٔ شما اصلاح شد",
+          message: `${course.title}: پس از بررسی، نمرهٔ شما به‌صورت رسمی اصلاح و کارنامهٔ جدید صادر شد.`,
+          link: "portal",
+        });
+      }
+      res.json({ ok: true, ...result, reissuedTranscripts: reissued });
+    }),
+  );
+
+  /* ---------------------------- grade objections --------------------------- */
+
+  const objectionSchema = z.object({
+    sheetId: id,
+    itemId: id.nullable().optional(),
+    requestedScore: z.coerce.number().min(0).max(1000).nullable().optional(),
+    reason: z.string().trim().min(10).max(2000),
+  });
+  const objectionReviewSchema = z.object({
+    decision: z.enum(["under_review", "accept", "reject"]),
+    response: z.string().trim().max(2000).optional(),
+  });
+
+  function mapObjection(row) {
+    return {
+      id: row.id,
+      studentId: row.student_id,
+      studentName: row.student_name,
+      studentNumber: row.student_number,
+      sheetId: row.sheet_id,
+      courseId: row.course_id,
+      courseTitle: row.course_title,
+      courseCode: row.course_code,
+      termId: row.term_id,
+      itemId: row.grade_item_id,
+      itemTitle: row.item_title,
+      currentScore: row.current_score === null ? null : Number(row.current_score),
+      requestedScore:
+        row.requested_score === null ? null : Number(row.requested_score),
+      reason: row.reason,
+      status: row.status,
+      response: row.response,
+      respondedAt: row.responded_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  const objectionSelect = `
+    SELECT go.*, st.full_name AS student_name, st.student_number,
+           c.title AS course_title, c.code AS course_code
+      FROM grade_objections go
+      JOIN students st ON st.id = go.student_id
+      JOIN courses c ON c.id = go.course_id`;
+
+  app.post(
+    "/api/grade-objections",
+    authorize("student"),
+    validate(objectionSchema),
+    asyncRoute(async (req, res) => {
+      const student = await findStudentByUserId(req.user.sub, req.user.org);
+      if (!student) throw httpError(404, "حساب دانشجویی شما پیدا نشد.");
+      const { rows: sheetRows } = await pool.query(
+        `SELECT gs.*, c.title AS course_title, c.code AS course_code
+           FROM grade_sheets gs
+           JOIN courses c ON c.id = gs.course_id
+          WHERE gs.id = $1 AND gs.organization_id = $2 AND gs.status = 'published'`,
+        [req.body.sheetId, req.user.org],
+      );
+      const sheet = sheetRows[0];
+      if (!sheet) throw httpError(404, "برگهٔ منتشرشده پیدا نشد.");
+      const snapshot = sheet.snapshot || {};
+      const entry = (snapshot.students || []).find(
+        (row) => String(row.studentId) === String(student.id),
+      );
+      if (!entry)
+        throw httpError(403, "این برگه به شما تعلق ندارد.");
+
+      let itemTitle = null;
+      let currentScore = entry.average ?? null;
+      if (req.body.itemId) {
+        const item = (snapshot.items || []).find((row) => row.id === req.body.itemId);
+        if (!item) throw httpError(422, "مؤلفهٔ انتخابی در این برگه نیست.");
+        itemTitle = item.title;
+        currentScore =
+          entry.scores?.find((row) => row.itemId === req.body.itemId)?.score ?? null;
+        if (
+          req.body.requestedScore !== null &&
+          req.body.requestedScore !== undefined &&
+          Number(req.body.requestedScore) > Number(item.maxScore)
+        )
+          throw httpError(422, "نمرهٔ درخواستی نمی‌تواند از سقف مؤلفه بیشتر باشد.");
+      }
+      const { rows } = await pool.query(
+        `INSERT INTO grade_objections
+           (organization_id, student_id, sheet_id, course_id, term_id,
+            grade_item_id, item_title, current_score, requested_score, reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT DO NOTHING
+         RETURNING *`,
+        [
+          req.user.org,
+          student.id,
+          sheet.id,
+          sheet.course_id,
+          sheet.term_id,
+          req.body.itemId || null,
+          itemTitle,
+          currentScore,
+          req.body.requestedScore ?? null,
+          req.body.reason,
+        ],
+      );
+      if (!rows[0])
+        throw httpError(409, "برای این مؤلفه یک اعتراض باز دارید؛ تا بررسی آن صبر کنید.");
+      await audit(pool, req.user.org, req.user.sub, "object", "grade_objection", rows[0].id, {
+        course: sheet.course_title,
+        item: itemTitle,
+      });
+      await notifyUsers(req.user.org, await adminUserIds(req.user.org), {
+        type: "grade",
+        title: "اعتراض به نمره",
+        message: `${entry.fullName} به نمرهٔ ${sheet.course_title} اعتراض ثبت کرد.`,
+        link: "grade-objections",
+      });
+      res.status(201).json(mapObjection({
+        ...rows[0],
+        student_name: entry.fullName,
+        student_number: entry.studentNumber,
+        course_title: sheet.course_title,
+        course_code: sheet.course_code,
+      }));
+    }),
+  );
+
+  app.get(
+    "/api/grade-objections",
+    authorize("admin"),
+    asyncRoute(async (req, res) => {
+      const params = [req.user.org];
+      let where = "";
+      if (req.query.status && req.query.status !== "all") {
+        params.push(req.query.status);
+        where = ` WHERE go.organization_id = $1 AND go.status = $${params.length}`;
+      } else {
+        where = ` WHERE go.organization_id = $1`;
+      }
+      const { rows } = await pool.query(
+        `${objectionSelect}${where} ORDER BY go.created_at DESC LIMIT 300`,
+        params,
+      );
+      res.json({ objections: rows.map(mapObjection) });
+    }),
+  );
+
+  app.get(
+    "/api/grade-objections/mine",
+    authorize("student"),
+    asyncRoute(async (req, res) => {
+      const student = await findStudentByUserId(req.user.sub, req.user.org);
+      if (!student) return res.json({ objections: [] });
+      const { rows } = await pool.query(
+        `${objectionSelect}
+          WHERE go.organization_id = $1 AND go.student_id = $2
+          ORDER BY go.created_at DESC LIMIT 100`,
+        [req.user.org, student.id],
+      );
+      res.json({ objections: rows.map(mapObjection) });
+    }),
+  );
+
+  app.post(
+    "/api/grade-objections/:objectionId/review",
+    authorize("admin"),
+    validate(objectionReviewSchema),
+    asyncRoute(async (req, res) => {
+      const result = await withTransaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT * FROM grade_objections
+            WHERE id = $1 AND organization_id = $2
+            FOR UPDATE`,
+          [req.params.objectionId, req.user.org],
+        );
+        const objection = rows[0];
+        if (!objection) throw httpError(404, "اعتراض پیدا نشد.");
+        if (!["pending", "under_review"].includes(objection.status))
+          throw httpError(409, "این اعتراض قبلاً بسته شده است.");
+        if (req.body.decision === "under_review") {
+          const { rows: updated } = await client.query(
+            `UPDATE grade_objections
+                SET status = 'under_review', response = COALESCE($1, response),
+                    responded_by = $2, responded_at = now(), updated_at = now()
+              WHERE id = $3 RETURNING *`,
+            [req.body.response || null, req.user.sub, objection.id],
+          );
+          return { objection: updated[0], correction: null };
+        }
+        if (req.body.decision === "reject") {
+          const { rows: updated } = await client.query(
+            `UPDATE grade_objections
+                SET status = 'rejected', response = $1, responded_by = $2,
+                    responded_at = now(), updated_at = now()
+              WHERE id = $3 RETURNING *`,
+            [req.body.response || "پس از بررسی، اعتراض شما پذیرفته نشد.", req.user.sub, objection.id],
+          );
+          return { objection: updated[0], correction: null };
+        }
+        // Accepting an objection is an official correction: it always needs a
+        // component and a requested score, never a free-text grade overwrite.
+        if (!objection.grade_item_id || objection.requested_score === null)
+          throw httpError(
+            422,
+            "برای پذیرش اعتراض، مؤلفه و نمرهٔ درخواستی باید مشخص باشد.",
+          );
+        const { rows: sheetRows } = await client.query(
+          `SELECT * FROM grade_sheets
+            WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+          [objection.sheet_id, req.user.org],
+        );
+        const sheet = sheetRows[0];
+        if (!sheet) throw httpError(404, "برگهٔ نمره پیدا نشد.");
+        const { rows: courseRows } = await client.query(
+          `SELECT * FROM courses WHERE id = $1 AND organization_id = $2`,
+          [sheet.course_id, req.user.org],
+        );
+        const course = courseRows[0];
+        if (!course) throw httpError(404, "درس پیدا نشد.");
+        const reason = `پذیرش اعتراض دانشجو: ${objection.reason}`;
+        const correction = await applyOfficialCorrection(client, {
+          orgId: req.user.org,
+          userId: req.user.sub,
+          sheet,
+          course,
+          changes: [
+            {
+              studentId: objection.student_id,
+              itemId: objection.grade_item_id,
+              score: Number(objection.requested_score),
+            },
+          ],
+          reason: objection.reason,
+        });
+        const { rows: updated } = await client.query(
+          `UPDATE grade_objections
+              SET status = 'accepted', response = $1, responded_by = $2,
+                  responded_at = now(), updated_at = now()
+            WHERE id = $3 RETURNING *`,
+          [req.body.response || "اعتراض شما پذیرفته و نمره اصلاح شد.", req.user.sub, objection.id],
+        );
+        return { objection: updated[0], correction, reason };
+      });
+
+      let reissued = 0;
+      if (result.correction) {
+        reissued = await reissueAffectedTranscripts(
+          req.user.org,
+          result.objection.term_id,
+          result.correction.affectedStudents,
+          `اصلاح رسمی پس از پذیرش اعتراض: ${result.objection.reason}`,
+          req.user.sub,
+        );
+        const users = await studentUserIds(req.user.org, result.objection.student_id);
+        await notifyUsers(req.user.org, users, {
+          type: "grade",
+          title:
+            req.body.decision === "accept"
+              ? "اعتراض شما پذیرفته شد"
+              : "وضعیت اعتراض شما تغییر کرد",
+          message:
+            req.body.decision === "accept"
+              ? "پس از بررسی، اعتراض شما پذیرفته و کارنامهٔ جدید صادر شد."
+              : req.body.response || "اعتراض شما در حال بررسی است.",
+          link: "portal",
+        });
+      }
+      res.json({
+        ok: true,
+        objection: mapObjection(result.objection),
+        correction: result.correction,
+        reissuedTranscripts: reissued,
+      });
     }),
   );
 
@@ -1777,19 +2295,19 @@ export function registerGradeRoutes(app, deps) {
 
   /* ------------------------------ transcripts ------------------------------ */
 
-  async function buildStudentTranscript(orgId, studentId, termId) {
-    const { rows: studentRows } = await pool.query(
-      `SELECT id, student_number, full_name, major, term
+  async function buildStudentTranscript(orgId, studentId, termId, executor = pool) {
+    const { rows: studentRows } = await executor.query(
+      `SELECT id, student_number, full_name, major, term, academic_status
          FROM students WHERE id = $1 AND organization_id = $2`,
       [studentId, orgId],
     );
     const student = studentRows[0];
     if (!student) throw httpError(404, "دانشجو پیدا نشد.");
-    const { rows: orgRows } = await pool.query(
+    const { rows: orgRows } = await executor.query(
       `SELECT name FROM organizations WHERE id = $1`,
       [orgId],
     );
-    const { rows: termRows } = await pool.query(
+    const { rows: termRows } = await executor.query(
       `SELECT id, code, title, level FROM academic_terms
         WHERE id = $1 AND organization_id = $2`,
       [termId, orgId],
@@ -1800,7 +2318,7 @@ export function registerGradeRoutes(app, deps) {
     // Snapshots are the single source of truth. The live course/roster tables
     // may have changed since publication and must never rewrite a transcript
     // that was already signed and possibly printed.
-    const { rows: sheets } = await pool.query(
+    const { rows: sheets } = await executor.query(
       `SELECT gs.id, gs.course_id, gs.snapshot, gs.verification_code,
               gs.published_at
          FROM grade_sheets gs
@@ -1837,6 +2355,7 @@ export function registerGradeRoutes(app, deps) {
         passingScore: Number(course.passingScore ?? 10),
         teacherName: course.teacherName || "",
         items: (snapshot.items || []).map((item) => ({
+          id: item.id,
           title: item.title,
           kind: item.kind,
           weight: Number(item.weight),
@@ -1860,6 +2379,7 @@ export function registerGradeRoutes(app, deps) {
         fullName: publishedStudent?.fullName || student.full_name,
         major: student.major,
       },
+      academicStatus: student.academic_status || "active",
       term: { id: term.id, code: term.code, title: term.title, level: term.level },
       courses,
       gpa: gpa.gpa,
@@ -1869,9 +2389,15 @@ export function registerGradeRoutes(app, deps) {
     return { payload, student, term, courses, gpa };
   }
 
-  async function ensureTranscript(orgId, studentId, termId, issuedBy) {
-    const built = await buildStudentTranscript(orgId, studentId, termId);
-    const record = await withTransaction(async (client) => {
+  async function ensureTranscript(
+    orgId,
+    studentId,
+    termId,
+    issuedBy,
+    { force = false, reason = null, executor = null } = {},
+  ) {
+    const run = async (client) => {
+      const built = await buildStudentTranscript(orgId, studentId, termId, client);
       const { rows: activeRows } = await client.query(
         `SELECT * FROM transcripts
           WHERE student_id = $1 AND term_id = $2 AND status = 'active'
@@ -1885,8 +2411,12 @@ export function registerGradeRoutes(app, deps) {
         [studentId, termId],
       );
       const active = activeRows[0];
-      if (active && canonicalize(active.payload) === canonicalize(built.payload))
-        return active;
+      if (
+        !force &&
+        active &&
+        canonicalize(active.payload) === canonicalize(built.payload)
+      )
+        return { ...built, record: active };
       // A published sheet changed (or a first transcript is issued): archive the
       // old version instead of overwriting it, then sign a fresh version.
       if (active)
@@ -1903,11 +2433,14 @@ export function registerGradeRoutes(app, deps) {
       const verificationCode = makeVerificationCode(
         `${signature}:v${nextVersion}`,
       );
+      const pki = await getActiveSigningKey(client, signingKey);
+      const pkiSignature = signPayloadPki(built.payload, pki.privateKey);
       const { rows } = await client.query(
         `INSERT INTO transcripts
            (organization_id, student_id, term_id, version, status, payload,
-            signature, verification_code, issued_by, reissue_reason)
-         VALUES ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9)
+            signature, verification_code, issued_by, reissue_reason,
+            pki_signature, pki_key_id, pki_algorithm, correction_reason)
+         VALUES ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING *`,
         [
           orgId,
@@ -1918,22 +2451,43 @@ export function registerGradeRoutes(app, deps) {
           signature,
           verificationCode,
           issuedBy || null,
-          active ? "بازصدور خودکار پس از انتشار برگهٔ جدید" : null,
+          active
+            ? reason || "بازصدور خودکار پس از انتشار برگهٔ جدید"
+            : reason || null,
+          pkiSignature,
+          pki.kid,
+          pki.algorithm,
+          reason || null,
         ],
       );
-      return rows[0];
-    });
-    return { ...built, record };
+      return { ...built, record: rows[0] };
+    };
+    if (executor) return run(executor);
+    return withTransaction(run);
   }
 
   function transcriptResponse(record, built) {
     return {
+      id: record.id,
       verificationCode: record.verification_code,
       signature: record.signature,
       issuedAt: record.issued_at,
       issuedBy: record.issued_by,
       version: record.version,
       status: record.status,
+      supersededAt: record.superseded_at || null,
+      reissueReason: record.reissue_reason || null,
+      correctionReason: record.correction_reason || null,
+      pki: record.pki_key_id
+        ? {
+            kid: record.pki_key_id,
+            algorithm: record.pki_algorithm || "RSA-SHA256",
+            signature: record.pki_signature,
+          }
+        : null,
+      verifyUrl: record.verification_code
+        ? `${publicBaseUrl}/verify/${encodeURIComponent(record.verification_code)}`
+        : null,
       payload: built.payload,
       student: built.student,
       term: built.term,
@@ -2027,6 +2581,203 @@ export function registerGradeRoutes(app, deps) {
     }),
   );
 
+  /* ------------------ transcript versions, re-issue and PDF ---------------- */
+
+  app.get(
+    "/api/transcripts/student/:studentId/history",
+    authorize("admin"),
+    asyncRoute(async (req, res) => {
+      const params = [req.user.org, req.params.studentId];
+      let filter = "";
+      if (req.query.termId) {
+        params.push(req.query.termId);
+        filter = ` AND term_id = $${params.length}`;
+      }
+      const { rows } = await pool.query(
+        `SELECT id, term_id, version, status, signature, verification_code,
+                issued_at, issued_by, reissue_reason, correction_reason,
+                superseded_at, pki_key_id, pki_algorithm
+           FROM transcripts
+          WHERE organization_id = $1 AND student_id = $2${filter}
+          ORDER BY term_id, version DESC`,
+        params,
+      );
+      res.json({
+        transcripts: rows.map((row) => ({
+          id: row.id,
+          termId: row.term_id,
+          version: row.version,
+          status: row.status,
+          verificationCode: row.verification_code,
+          issuedAt: row.issued_at,
+          issuedBy: row.issued_by,
+          reissueReason: row.reissue_reason,
+          correctionReason: row.correction_reason,
+          supersededAt: row.superseded_at,
+          pkiKeyId: row.pki_key_id,
+          pkiAlgorithm: row.pki_algorithm,
+        })),
+      });
+    }),
+  );
+
+  app.post(
+    "/api/transcripts/student/:studentId/reissue",
+    authorize("admin"),
+    validate(
+      z.object({
+        termId: id,
+        reason: z.string().trim().min(5).max(2000),
+      }),
+    ),
+    asyncRoute(async (req, res) => {
+      const { record, ...built } = await ensureTranscript(
+        req.user.org,
+        req.params.studentId,
+        req.body.termId,
+        req.user.sub,
+        { force: true, reason: req.body.reason },
+      );
+      await audit(pool, req.user.org, req.user.sub, "reissue", "transcript", record.id, {
+        studentId: req.params.studentId,
+        termId: req.body.termId,
+        version: record.version,
+        reason: req.body.reason,
+      });
+      const users = await studentUserIds(req.user.org, req.params.studentId);
+      await notifyUsers(req.user.org, users, {
+        type: "grade",
+        title: "نسخهٔ جدید کارنامه صادر شد",
+        message: `نسخهٔ ${record.version} کارنامهٔ شما صادر شد. کد استعلام جدید در بخش کارنامه قابل مشاهده است.`,
+        link: "portal",
+      });
+      res.json({ ok: true, transcript: transcriptResponse(record, built) });
+    }),
+  );
+
+  async function sendTranscriptPdf(req, res, studentId, termId) {
+    const { record, ...built } = await ensureTranscript(
+      req.user.org,
+      studentId,
+      termId,
+      req.user.sub,
+    );
+    const { rows: orgRows } = await pool.query(
+      `SELECT name FROM organizations WHERE id = $1`,
+      [req.user.org],
+    );
+    let pki = null;
+    if (record.pki_key_id) {
+      const { rows: keyRows } = await pool.query(
+        `SELECT kid, algorithm, public_key FROM pki_keys WHERE kid = $1`,
+        [record.pki_key_id],
+      );
+      if (keyRows[0])
+        pki = publicKeyDetails({
+          kid: keyRows[0].kid,
+          algorithm: keyRows[0].algorithm,
+          publicKey: keyRows[0].public_key,
+        });
+    }
+    const buffer = await renderTranscriptPdf({
+      payload: built.payload,
+      verificationCode: record.verification_code,
+      issuedAt: record.issued_at,
+      version: record.version,
+      status: record.status,
+      pki,
+      organizationName: orgRows[0]?.name || "",
+      verifyUrl: `${publicBaseUrl}/verify/${encodeURIComponent(record.verification_code)}`,
+    });
+    const safeCode = String(built.term.code || termId).replace(/[^\w-]/g, "");
+    const filename = `transcript-${built.student.student_number || studentId}-${safeCode}.pdf`;
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `attachment; filename="transcript.pdf"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.set("Cache-Control", "no-store");
+    res.send(buffer);
+  }
+
+  app.get(
+    "/api/transcripts/mine/:termId/pdf",
+    authorize("student"),
+    asyncRoute(async (req, res) => {
+      const student = await findStudentByUserId(req.user.sub, req.user.org);
+      if (!student) throw httpError(404, "حساب دانشجویی شما پیدا نشد.");
+      await sendTranscriptPdf(req, res, student.id, req.params.termId);
+    }),
+  );
+
+  app.get(
+    "/api/transcripts/student/:studentId/pdf",
+    authorize("admin"),
+    asyncRoute(async (req, res) => {
+      let termId = req.query.termId;
+      if (!termId) {
+        const { rows } = await pool.query(
+          `SELECT term_id FROM transcripts
+            WHERE organization_id = $1 AND student_id = $2 AND status = 'active'
+            ORDER BY issued_at DESC LIMIT 1`,
+          [req.user.org, req.params.studentId],
+        );
+        termId = rows[0]?.term_id;
+        if (!termId) {
+          const { rows: termRows } = await pool.query(
+            `SELECT gs.term_id FROM grade_sheets gs
+              WHERE gs.organization_id = $1 AND gs.status = 'published'
+                AND gs.term_id IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(
+                           COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                         ) AS entry
+                   WHERE entry->>'studentId' = $2::text
+                )
+              ORDER BY gs.published_at DESC NULLS LAST LIMIT 1`,
+            [req.user.org, req.params.studentId],
+          );
+          termId = termRows[0]?.term_id;
+        }
+        if (!termId) throw httpError(404, "کارنامه‌ای برای این دانشجو پیدا نشد.");
+      }
+      await sendTranscriptPdf(req, res, req.params.studentId, termId);
+    }),
+  );
+
+  /* ------------------------- academic status -------------------------------- */
+
+  const academicStatusValues = ["active", "suspended", "withdrawn", "graduated"];
+
+  app.patch(
+    "/api/students/:studentId/academic-status",
+    authorize("admin"),
+    validate(
+      z.object({
+        status: z.enum(academicStatusValues),
+        note: z.string().trim().max(500).optional(),
+      }),
+    ),
+    asyncRoute(async (req, res) => {
+      const { rows } = await pool.query(
+        `UPDATE students
+            SET academic_status = $1, academic_status_updated_at = now(),
+                updated_at = now()
+          WHERE id = $2 AND organization_id = $3
+          RETURNING id, student_number, full_name, academic_status, academic_status_updated_at`,
+        [req.body.status, req.params.studentId, req.user.org],
+      );
+      if (!rows[0]) throw httpError(404, "دانشجو پیدا نشد.");
+      await audit(pool, req.user.org, req.user.sub, "academic_status", "student", rows[0].id, {
+        status: req.body.status,
+        note: req.body.note || null,
+      });
+      res.json({
+        ok: true,
+        studentId: rows[0].id,
+        academicStatus: rows[0].academic_status,
+        updatedAt: rows[0].academic_status_updated_at,
+      });
+    }),
+  );
+
   /* ------------------------- cumulative transcript ------------------------- */
 
   // A single, print-ready view of every published term. It is always rebuilt
@@ -2038,7 +2789,9 @@ export function registerGradeRoutes(app, deps) {
     asyncRoute(async (req, res) => {
       const studentId = req.params.studentId;
       const { rows: studentRows } = await pool.query(
-        `SELECT id, student_number, full_name, major FROM students
+        `SELECT id, student_number, full_name, major, academic_status,
+                academic_status_updated_at
+           FROM students
           WHERE id = $1 AND organization_id = $2`,
         [studentId, req.user.org],
       );
@@ -2098,8 +2851,20 @@ export function registerGradeRoutes(app, deps) {
         termMap.set(key, bucket);
       }
 
+      const { rows: transcriptRows } = await pool.query(
+        `SELECT id, term_id, version, status, verification_code, issued_at,
+                reissue_reason, correction_reason, pki_key_id, pki_algorithm
+           FROM transcripts
+          WHERE organization_id = $1 AND student_id = $2 AND status = 'active'`,
+        [req.user.org, studentId],
+      );
+      const transcriptByTerm = new Map(
+        transcriptRows.map((row) => [row.term_id, row]),
+      );
+
       const terms = [...termMap.values()].map((term) => {
         const gpa = computeGpa(term.courses);
+        const transcript = transcriptByTerm.get(term.termId) || null;
         return {
           ...term,
           courses: gpa.courses.map((course) => ({
@@ -2112,16 +2877,45 @@ export function registerGradeRoutes(app, deps) {
           totalCredits: gpa.totalCredits,
           passedCredits: gpa.passedCredits,
           courseCount: term.courses.length,
+          transcript: transcript
+            ? {
+                id: transcript.id,
+                version: transcript.version,
+                status: transcript.status,
+                verificationCode: transcript.verification_code,
+                issuedAt: transcript.issued_at,
+                reissueReason: transcript.reissue_reason,
+                correctionReason: transcript.correction_reason,
+                pkiKeyId: transcript.pki_key_id,
+                pkiAlgorithm: transcript.pki_algorithm,
+              }
+            : null,
         };
       });
       const allCourses = terms.flatMap((term) => term.courses);
       const cumulative = computeGpa(allCourses);
+      const declaredStatus = student.academic_status || "active";
+      const standing =
+        declaredStatus === "graduated"
+          ? "graduated"
+          : cumulative.gpa === null
+            ? "unknown"
+            : cumulative.gpa >= 15
+              ? "good"
+              : cumulative.gpa >= 12
+                ? "normal"
+                : cumulative.gpa >= 10
+                  ? "warning"
+                  : "probation";
       const responses = {
         student: {
           id: student.id,
           studentNumber: student.student_number,
           fullName: student.full_name,
           major: student.major,
+          academicStatus: declaredStatus,
+          academicStatusUpdatedAt: student.academic_status_updated_at,
+          academicStanding: standing,
         },
         organization: { id: req.user.org, name: orgRows[0]?.name || "" },
         terms,

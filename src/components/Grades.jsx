@@ -5,25 +5,35 @@ import {
   approveGradeSheet,
   clearGradeScore,
   confirmExamScores,
+  correctGradeSheet,
   createAcademicTerm,
+  createGradeObjection,
+  downloadMyTranscriptPdf,
+  downloadStudentTranscriptPdf,
   fetchAcademicTerms,
+  fetchCumulativeTranscript,
   fetchGradeAnalytics,
   fetchGradeHistory,
+  fetchGradeObjections,
   fetchGradeSheet,
   fetchGradeSheetByCourse,
-  fetchCumulativeTranscript,
   fetchGradeSheets,
   fetchMyGradeAnalysis,
+  fetchMyGradeObjections,
   fetchMyTranscript,
   fetchMyTranscriptTerms,
+  fetchTranscriptHistory,
   importExamScores,
   publishGradeSheet,
+  reissueTranscript,
   rejectGradeSheet,
   requestGradeChange,
+  reviewGradeObjection,
   saveGradeItems,
   saveGradeScores,
   submitGradeSheet,
   updateAcademicTerm,
+  updateAcademicStatus,
 } from "../api/client.js";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -88,6 +98,39 @@ const HISTORY_ACTION_LABELS = {
   clear: "پاک‌کردن",
   import: "ورود از آزمون",
   attendance: "همگام‌سازی حضور",
+  correction: "اصلاح رسمی",
+};
+
+const OBJECTION_STATUS_LABELS = {
+  pending: "در انتظار بررسی",
+  under_review: "در حال بررسی",
+  accepted: "پذیرفته‌شده",
+  rejected: "ردشده",
+  withdrawn: "انصراف",
+};
+
+const OBJECTION_STATUS_TONES = {
+  pending: "warning",
+  under_review: "info",
+  accepted: "success",
+  rejected: "danger",
+  withdrawn: "muted",
+};
+
+const ACADEMIC_STATUS_LABELS = {
+  active: "در حال تحصیل",
+  suspended: "معلق",
+  withdrawn: "انصراف از تحصیل",
+  graduated: "فارغ‌التحصیل",
+};
+
+const ACADEMIC_STANDING_LABELS = {
+  good: "وضعیت مطلوب",
+  normal: "وضعیت عادی",
+  warning: "هشدار آموزشی",
+  probation: "مشروطی",
+  graduated: "فارغ‌التحصیل",
+  unknown: "نامشخص",
 };
 
 function statusBadge(status) {
@@ -1597,8 +1640,19 @@ function TranscriptDocument({ data, photo, student }) {
           <small>کد اعتبارسنجی</small>
           <strong>{data.verificationCode}</strong>
           <small>تاریخ صدور: {faDate(data.issuedAt)}</small>
+          <span className="trp-version">
+            نسخهٔ {faNum(data.version || 1, 0)}
+            {data.status === "superseded" ? " (بایگانی‌شده)" : ""}
+          </span>
         </div>
       </header>
+
+      {data.correctionReason || data.reissueReason ? (
+        <p className="trp-correction-note">
+          <Icon name="bi-info-circle" />{" "}
+          {data.correctionReason || data.reissueReason}
+        </p>
+      ) : null}
 
       <section className="trp-student">
         <div className="trp-photo">
@@ -1610,6 +1664,7 @@ function TranscriptDocument({ data, photo, student }) {
           <div><span>رشته / پایه</span><strong>{s.major || "—"}</strong></div>
           <div><span>ترم</span><strong>{payload.term?.title || "—"}</strong></div>
           <div><span>معدل ترم</span><strong>{faNum(payload.gpa)}</strong></div>
+          <div><span>وضعیت تحصیل</span><strong>{ACADEMIC_STATUS_LABELS[payload.academicStatus] || "در حال تحصیل"}</strong></div>
           <div><span>واحد گذرانده</span><strong>{faNum(payload.passedCredits)} از {faNum(payload.totalCredits)}</strong></div>
         </div>
       </section>
@@ -1676,6 +1731,7 @@ function TranscriptDocument({ data, photo, student }) {
       <p className="trp-note">
         این کارنامه به‌صورت الکترونیکی امضا شده است. اصالت آن از طریق کد {data.verificationCode} قابل استعلام است.
         هرگونه تغییر در متن، امضا را باطل می‌کند.
+        {data.pki?.algorithm ? ` امضای نامتقارن: ${data.pki.algorithm} · شناسهٔ کلید: ${data.pki.kid}` : ""}
       </p>
     </div>
   );
@@ -1687,6 +1743,17 @@ export function StudentTranscript({ notify, student, photo }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [objections, setObjections] = useState([]);
+  const [objectionOpen, setObjectionOpen] = useState(false);
+  const [objectionForm, setObjectionForm] = useState({
+    courseId: "",
+    itemId: "",
+    requestedScore: "",
+    reason: "",
+  });
+  const [objectionBusy, setObjectionBusy] = useState(false);
+  const [objectionError, setObjectionError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -1718,9 +1785,105 @@ export function StudentTranscript({ notify, student, photo }) {
     };
   }, [termId]);
 
+  const loadObjections = () => {
+    fetchMyGradeObjections()
+      .then((result) => setObjections(result.objections || []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadObjections();
+  }, []);
+
+  const termObjections = useMemo(
+    () => objections.filter((item) => item.termId === termId),
+    [objections, termId],
+  );
+
+  const selectedCourse = data?.courses?.find(
+    (course) => course.sheetId === objectionForm.courseId,
+  );
+
+  function openObjection() {
+    const firstCourse = data?.courses?.[0];
+    setObjectionForm({
+      courseId: firstCourse?.sheetId || "",
+      itemId: firstCourse?.items?.[0]?.id || "",
+      requestedScore: "",
+      reason: "",
+    });
+    setObjectionError("");
+    setObjectionOpen(true);
+  }
+
+  function changeObjectionCourse(sheetId) {
+    const course = data?.courses?.find((row) => row.sheetId === sheetId);
+    setObjectionForm((current) => ({
+      ...current,
+      courseId: sheetId,
+      itemId: course?.items?.[0]?.id || "",
+    }));
+  }
+
+  async function submitObjection(event) {
+    event.preventDefault();
+    if (!selectedCourse) return;
+    const item = selectedCourse.items.find(
+      (row) => row.id === objectionForm.itemId,
+    );
+    if (!item) {
+      setObjectionError("یک مؤلفهٔ نمره را انتخاب کنید.");
+      return;
+    }
+    if (!objectionForm.reason.trim()) {
+      setObjectionError("دلیل اعتراض را بنویسید.");
+      return;
+    }
+    const score = objectionForm.requestedScore === ""
+      ? null
+      : Number(objectionForm.requestedScore);
+    if (score !== null && (score < 0 || score > Number(item.maxScore))) {
+      setObjectionError("نمرهٔ درخواستی باید بین صفر و سقف مؤلفه باشد.");
+      return;
+    }
+    setObjectionBusy(true);
+    setObjectionError("");
+    try {
+      await createGradeObjection({
+        sheetId: selectedCourse.sheetId,
+        itemId: item.id,
+        requestedScore: score,
+        reason: objectionForm.reason.trim(),
+      });
+      setObjectionOpen(false);
+      loadObjections();
+      notify?.("اعتراض شما ثبت شد و در صف بررسی مدیر قرار گرفت.");
+    } catch (err) {
+      setObjectionError(err.message || "ثبت اعتراض انجام نشد.");
+    } finally {
+      setObjectionBusy(false);
+    }
+  }
+
+  async function downloadPdf() {
+    if (!termId) return;
+    setPdfBusy(true);
+    try {
+      const term = terms.find((row) => row.id === termId);
+      await downloadMyTranscriptPdf(
+        termId,
+        `transcript-${student?.id || termId}-${term?.code || termId}.pdf`,
+      );
+    } catch (err) {
+      notify?.(err.message || "دریافت PDF انجام نشد.");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   return (
     <div className="transcript-tab">
-      <div className="content-card grade-toolbar transcript-toolbar">
+      <div className="content-card grade-toolbar transcript-toolbar no-print">
         <label className="form-label">
           ترم
           <select className="form-select" value={termId} onChange={(event) => setTermId(event.target.value)}>
@@ -1730,10 +1893,83 @@ export function StudentTranscript({ notify, student, photo }) {
             ))}
           </select>
         </label>
-        <button className="btn btn-primary" type="button" onClick={() => window.print()} disabled={!data}>
-          <Icon name="bi-printer" /> چاپ / PDF
-        </button>
+        <div className="grade-toolbar-actions">
+          <button className="btn btn-primary" type="button" onClick={downloadPdf} disabled={!data || pdfBusy}>
+            <Icon name="bi-file-earmark-pdf" /> {pdfBusy ? "در حال دریافت…" : "دانلود PDF رسمی"}
+          </button>
+          <button className="btn btn-light-outline" type="button" onClick={() => window.print()} disabled={!data}>
+            <Icon name="bi-printer" /> چاپ
+          </button>
+          <button className="btn btn-light-outline" type="button" onClick={openObjection} disabled={!data || !data.courses?.length}>
+            <Icon name="bi-exclamation-diamond" /> اعتراض به نمره
+          </button>
+        </div>
       </div>
+
+      {objectionOpen && (
+        <form className="content-card grade-panel no-print" onSubmit={submitObjection}>
+          <div className="grade-section-head">
+            <h2>ثبت اعتراض به نمره</h2>
+            <small>پس از بررسی مدیر، در صورت پذیرش، نمره اصلاح و نسخهٔ جدید کارنامه صادر می‌شود.</small>
+          </div>
+          <div className="grade-objection-form">
+            <label className="form-label">
+              درس
+              <select className="form-select" value={objectionForm.courseId} onChange={(event) => changeObjectionCourse(event.target.value)}>
+                {(data?.courses || []).map((course) => (
+                  <option key={course.sheetId} value={course.sheetId}>{course.title}</option>
+                ))}
+              </select>
+            </label>
+            <label className="form-label">
+              مؤلفه
+              <select
+                className="form-select"
+                value={objectionForm.itemId}
+                onChange={(event) => setObjectionForm((current) => ({ ...current, itemId: event.target.value }))}
+              >
+                {(selectedCourse?.items || []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title} (نمرهٔ فعلی: {item.score === null ? "ثبت‌نشده" : faNum(item.score)} از {faNum(item.maxScore)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-label">
+              نمرهٔ درخواستی
+              <input
+                className="form-control"
+                type="number"
+                min="0"
+                max={selectedCourse?.items?.find((row) => row.id === objectionForm.itemId)?.maxScore || 20}
+                step="0.25"
+                value={objectionForm.requestedScore}
+                onChange={(event) => setObjectionForm((current) => ({ ...current, requestedScore: event.target.value }))}
+                placeholder="مثلاً 18.5"
+              />
+            </label>
+            <label className="form-label grade-objection-reason">
+              دلیل اعتراض
+              <textarea
+                className="form-control"
+                rows={3}
+                value={objectionForm.reason}
+                onChange={(event) => setObjectionForm((current) => ({ ...current, reason: event.target.value }))}
+                placeholder="دلیل اعتراض و مستندات خود را بنویسید (حداقل ۱۰ نویسه)."
+              />
+            </label>
+          </div>
+          {objectionError && <p className="grade-form-error">{objectionError}</p>}
+          <div className="grade-toolbar-actions">
+            <button className="btn btn-primary" type="submit" disabled={objectionBusy}>
+              {objectionBusy ? "در حال ثبت…" : "ثبت اعتراض"}
+            </button>
+            <button className="btn btn-light-outline" type="button" onClick={() => setObjectionOpen(false)}>
+              انصراف
+            </button>
+          </div>
+        </form>
+      )}
 
       {loading ? (
         <p className="grade-empty">در حال بارگذاری کارنامه…</p>
@@ -1746,6 +1982,42 @@ export function StudentTranscript({ notify, student, photo }) {
         <TranscriptDocument data={data} photo={photo} student={student} />
       ) : (
         <p className="grade-empty">پس از تأیید و انتشار نمرات، کارنامهٔ شما اینجا نمایش داده می‌شود.</p>
+      )}
+
+      {termObjections.length > 0 && (
+        <section className="content-card grade-panel no-print">
+          <div className="grade-section-head"><h2>اعتراض‌های ثبت‌شدهٔ این ترم</h2></div>
+          <div className="grade-table-wrap">
+            <table className="grade-table">
+              <thead>
+                <tr>
+                  <th>درس</th>
+                  <th>مؤلفه</th>
+                  <th>نمرهٔ فعلی</th>
+                  <th>نمرهٔ درخواستی</th>
+                  <th>وضعیت</th>
+                  <th>پاسخ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {termObjections.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.courseTitle}</td>
+                    <td>{item.itemTitle || "نمرهٔ نهایی"}</td>
+                    <td>{faNum(item.currentScore)}</td>
+                    <td>{faNum(item.requestedScore)}</td>
+                    <td>
+                      <span className={`grade-status grade-status-${OBJECTION_STATUS_TONES[item.status] || "muted"}`}>
+                        {OBJECTION_STATUS_LABELS[item.status] || item.status}
+                      </span>
+                    </td>
+                    <td>{item.response || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );
@@ -1845,6 +2117,12 @@ export function CumulativeTranscripts({ students = [], notify }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState("");
+  const [correction, setCorrection] = useState(null);
+  const [correctionBusy, setCorrectionBusy] = useState(false);
+  const [correctionError, setCorrectionError] = useState("");
+  const [history, setHistory] = useState([]);
 
   const filtered = useMemo(() => {
     const needle = query.trim();
@@ -1866,11 +2144,136 @@ export function CumulativeTranscripts({ students = [], notify }) {
     setError("");
     try {
       setData(await fetchCumulativeTranscript(target));
+      fetchTranscriptHistory(target)
+        .then((result) => setHistory(result.transcripts || []))
+        .catch(() => setHistory([]));
     } catch (err) {
       setData(null);
       setError(err.message || "بارگذاری کارنامهٔ تجمعی انجام نشد.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function saveAcademicStatus(status) {
+    if (!studentId || !data) return;
+    setStatusBusy(true);
+    try {
+      await updateAcademicStatus(studentId, status);
+      await load(studentId);
+      notify?.("وضعیت تحصیل دانشجو به‌روزرسانی شد.");
+    } catch (err) {
+      notify?.(err.message || "به‌روزرسانی وضعیت تحصیل انجام نشد.");
+    } finally {
+      setStatusBusy(false);
+    }
+  }
+
+  async function downloadTermPdf(term) {
+    if (!studentId || !term.termId) {
+      notify?.("برای این ترم کارنامهٔ رسمی موجود نیست.");
+      return;
+    }
+    setHistoryBusy(`pdf:${term.termId}`);
+    try {
+      await downloadStudentTranscriptPdf(
+        studentId,
+        term.termId,
+        `transcript-${data?.student?.studentNumber || studentId}-${term.termCode || term.termId}.pdf`,
+      );
+    } catch (err) {
+      notify?.(err.message || "دریافت PDF انجام نشد.");
+    } finally {
+      setHistoryBusy("");
+    }
+  }
+
+  async function reissue(term) {
+    if (!term.termId) return;
+    const reason =
+      typeof window !== "undefined"
+        ? window.prompt("دلیل صدور نسخهٔ جدید کارنامه را بنویسید:")
+        : "";
+    if (!reason || reason.trim().length < 5) return;
+    setHistoryBusy(`reissue:${term.termId}`);
+    try {
+      await reissueTranscript(studentId, term.termId, reason.trim());
+      await load(studentId);
+      notify?.("نسخهٔ جدید کارنامه صادر شد.");
+    } catch (err) {
+      notify?.(err.message || "صدور نسخهٔ جدید انجام نشد.");
+    } finally {
+      setHistoryBusy("");
+    }
+  }
+
+  async function openCorrection(term, course) {
+    if (!course.sheetId) {
+      notify?.("برگهٔ این درس پیدا نشد.");
+      return;
+    }
+    setCorrectionError("");
+    setCorrection({
+      term,
+      course,
+      detail: null,
+      studentId: "",
+      itemId: "",
+      score: "",
+      reason: "",
+    });
+    try {
+      const detail = await fetchGradeSheet(course.sheetId);
+      setCorrection((current) =>
+        current && current.course.sheetId === course.sheetId
+          ? {
+              ...current,
+              detail,
+              studentId: detail.students?.[0]?.id || "",
+              itemId: detail.items?.[0]?.id || "",
+            }
+          : current,
+      );
+    } catch (err) {
+      setCorrectionError(err.message || "بارگذاری برگهٔ نمره انجام نشد.");
+    }
+  }
+
+  async function submitCorrection(event) {
+    event.preventDefault();
+    if (!correction?.detail) return;
+    if (!correction.studentId || !correction.itemId) {
+      setCorrectionError("دانشجو و مؤلفه را انتخاب کنید.");
+      return;
+    }
+    if (!correction.reason.trim()) {
+      setCorrectionError("دلیل اصلاح رسمی را بنویسید.");
+      return;
+    }
+    setCorrectionBusy(true);
+    setCorrectionError("");
+    try {
+      const payload = {
+        reason: correction.reason.trim(),
+        changes: [
+          {
+            studentId: correction.studentId,
+            itemId: correction.itemId,
+            score:
+              correction.score === "" ? null : Number(correction.score),
+          },
+        ],
+      };
+      const result = await correctGradeSheet(correction.course.sheetId, payload);
+      setCorrection(null);
+      await load(studentId);
+      notify?.(
+        `اصلاح رسمی ثبت شد (نسخهٔ ${result.version}). ${result.reissuedTranscripts ? "کارنامهٔ جدید صادر شد." : ""}`,
+      );
+    } catch (err) {
+      setCorrectionError(err.message || "اصلاح رسمی انجام نشد.");
+    } finally {
+      setCorrectionBusy(false);
     }
   }
 
@@ -1928,6 +2331,80 @@ export function CumulativeTranscripts({ students = [], notify }) {
         </div>
       </section>
 
+      {correction && (
+        <form className="content-card grade-panel no-print" onSubmit={submitCorrection}>
+          <div className="grade-section-head">
+            <h2>اصلاح رسمی نمره — {correction.course.title}</h2>
+            <button className="btn btn-light-outline btn-sm" type="button" onClick={() => setCorrection(null)}>
+              بستن
+            </button>
+          </div>
+          <p className="grade-attendance-hint">
+            اصلاح رسمی نمرهٔ منتشرشده را در جای خود بازنویسی نمی‌کند؛ یک نسخهٔ جدید امضاشدهٔ برگه و کارنامه صادر می‌شود و نسخهٔ قبلی در بایگانی می‌ماند.
+          </p>
+          {!correction.detail ? (
+            <p className="grade-empty">در حال بارگذاری برگهٔ نمره…</p>
+          ) : (
+            <>
+              <div className="grade-objection-form">
+                <label className="form-label">
+                  دانشجو
+                  <select
+                    className="form-select"
+                    value={correction.studentId}
+                    onChange={(event) => setCorrection((current) => ({ ...current, studentId: event.target.value }))}
+                  >
+                    {(correction.detail.students || []).map((row) => (
+                      <option key={row.id} value={row.id}>{row.fullName} ({row.studentNumber})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-label">
+                  مؤلفه
+                  <select
+                    className="form-select"
+                    value={correction.itemId}
+                    onChange={(event) => setCorrection((current) => ({ ...current, itemId: event.target.value }))}
+                  >
+                    {(correction.detail.items || []).map((item) => (
+                      <option key={item.id} value={item.id}>{item.title} (سقف {faNum(item.maxScore)})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-label">
+                  نمرهٔ جدید
+                  <input
+                    className="form-control"
+                    type="number"
+                    min="0"
+                    step="0.25"
+                    value={correction.score}
+                    onChange={(event) => setCorrection((current) => ({ ...current, score: event.target.value }))}
+                    placeholder="خالی = پاک‌کردن نمره"
+                  />
+                </label>
+                <label className="form-label grade-objection-reason">
+                  دلیل اصلاح
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    value={correction.reason}
+                    onChange={(event) => setCorrection((current) => ({ ...current, reason: event.target.value }))}
+                    placeholder="مستند اصلاح رسمی (حداقل ۵ نویسه)."
+                  />
+                </label>
+              </div>
+              {correctionError && <p className="grade-form-error">{correctionError}</p>}
+              <div className="grade-toolbar-actions">
+                <button className="btn btn-primary" type="submit" disabled={correctionBusy}>
+                  {correctionBusy ? "در حال ثبت…" : "ثبت اصلاح رسمی و صدور نسخهٔ جدید"}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
+
       {error && (
         <section className="content-card grade-alert grade-alert-warning no-print">
           <strong>کارنامه در دسترس نیست</strong>
@@ -1959,6 +2436,26 @@ export function CumulativeTranscripts({ students = [], notify }) {
             <div><span>نام و نام خانوادگی</span><strong>{data.student.fullName}</strong></div>
             <div><span>شمارهٔ دانشجویی</span><strong>{data.student.studentNumber || "—"}</strong></div>
             <div><span>رشته / پایه</span><strong>{data.student.major || "—"}</strong></div>
+            <div>
+              <span>وضعیت تحصیل</span>
+              <strong>{ACADEMIC_STATUS_LABELS[data.student.academicStatus] || "در حال تحصیل"}</strong>
+              <small className="cumulative-standing">
+                {ACADEMIC_STANDING_LABELS[data.student.academicStanding] || "نامشخص"}
+              </small>
+            </div>
+            <div className="no-print cumulative-status-control">
+              <span>تغییر وضعیت اعلامی</span>
+              <select
+                className="form-select form-select-sm"
+                value={data.student.academicStatus}
+                disabled={statusBusy}
+                onChange={(event) => saveAcademicStatus(event.target.value)}
+              >
+                {Object.entries(ACADEMIC_STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </div>
           </section>
 
           {data.terms.map((term) => (
@@ -1968,7 +2465,30 @@ export function CumulativeTranscripts({ students = [], notify }) {
                 <small>
                   معدل ترم: <strong>{faNum(term.gpa)}</strong> · واحد: {faNum(term.passedCredits)} از{" "}
                   {faNum(term.totalCredits)}
+                  {term.transcript ? (
+                    <> · نسخهٔ کارنامه: <strong>{faNum(term.transcript.version, 0)}</strong> · کد: {term.transcript.verificationCode}</>
+                  ) : (
+                    <> · کارنامهٔ رسمی صادر نشده</>
+                  )}
                 </small>
+                <div className="cumulative-term-actions no-print">
+                  <button
+                    className="btn btn-light-outline btn-sm"
+                    type="button"
+                    onClick={() => downloadTermPdf(term)}
+                    disabled={!term.transcript || historyBusy === `pdf:${term.termId}`}
+                  >
+                    <Icon name="bi-file-earmark-pdf" /> PDF
+                  </button>
+                  <button
+                    className="btn btn-light-outline btn-sm"
+                    type="button"
+                    onClick={() => reissue(term)}
+                    disabled={!term.transcript || historyBusy === `reissue:${term.termId}`}
+                  >
+                    <Icon name="bi-arrow-repeat" /> نسخهٔ جدید
+                  </button>
+                </div>
               </div>
               <table className="grade-table cumulative-table">
                 <thead>
@@ -1979,6 +2499,7 @@ export function CumulativeTranscripts({ students = [], notify }) {
                     <th>استاد</th>
                     <th>نمره</th>
                     <th>وضعیت</th>
+                    <th className="no-print">عملیات</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1995,6 +2516,15 @@ export function CumulativeTranscripts({ students = [], notify }) {
                           : course.passed
                             ? "قبول"
                             : "مشروط"}
+                      </td>
+                      <td className="no-print">
+                        <button
+                          className="btn btn-light-outline btn-sm"
+                          type="button"
+                          onClick={() => openCorrection(term, course)}
+                        >
+                          <Icon name="bi-pencil-square" /> اصلاح رسمی
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -2015,6 +2545,220 @@ export function CumulativeTranscripts({ students = [], notify }) {
             <span>{data.organization.name}</span>
           </footer>
         </div>
+      )}
+    </div>
+  );
+}
+
+/* ----------------------- grade objections (admin) ------------------------- */
+
+export function GradeObjections({ notify }) {
+  const [statusFilter, setStatusFilter] = useState("pending");
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reviewing, setReviewing] = useState(null);
+  const [form, setForm] = useState({ decision: "accept", response: "" });
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const load = async (status = statusFilter) => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await fetchGradeObjections(status === "all" ? undefined : status);
+      setRows(result.objections || []);
+    } catch (err) {
+      setError(err.message || "بارگذاری اعتراض‌ها انجام نشد.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load(statusFilter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter]);
+
+  function startReview(row) {
+    setReviewing(row);
+    setForm({ decision: "accept", response: "" });
+    setFormError("");
+  }
+
+  async function submitReview(event) {
+    event.preventDefault();
+    if (!reviewing) return;
+    if (
+      form.decision === "accept" &&
+      (!reviewing.itemId || reviewing.requestedScore === null)
+    ) {
+      setFormError(
+        "برای پذیرش، اعتراض باید مؤلفه و نمرهٔ درخواستی داشته باشد. در غیر این صورت آن را رد کنید.",
+      );
+      return;
+    }
+    setBusy(true);
+    setFormError("");
+    try {
+      const result = await reviewGradeObjection(reviewing.id, {
+        decision: form.decision,
+        response: form.response.trim() || undefined,
+      });
+      setReviewing(null);
+      await load(statusFilter);
+      notify?.(
+        form.decision === "accept"
+          ? `اعتراض پذیرفته شد. نسخهٔ ${result.correction?.version || ""} برگه ثبت شد${result.reissuedTranscripts ? " و کارنامهٔ جدید صادر شد." : "."}`
+          : "وضعیت اعتراض به‌روزرسانی شد.",
+      );
+    } catch (err) {
+      setFormError(err.message || "بررسی اعتراض انجام نشد.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grades-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> رسیدگی آموزشی</span>
+          <h1>اعتراض‌های نمره</h1>
+          <p>درخواست‌های دانشجویان دربارهٔ نمرهٔ مؤلفه‌ها. پذیرش اعتراض، اصلاح رسمی و نسخهٔ جدید کارنامه را به‌صورت خودکار ثبت می‌کند.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-exclamation-diamond" /></span>
+      </header>
+
+      <section className="content-card grade-toolbar no-print">
+        <label className="form-label">
+          وضعیت
+          <select
+            className="form-select"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="pending">در انتظار بررسی</option>
+            <option value="under_review">در حال بررسی</option>
+            <option value="accepted">پذیرفته‌شده</option>
+            <option value="rejected">ردشده</option>
+            <option value="all">همه</option>
+          </select>
+        </label>
+        <div className="grade-toolbar-actions">
+          <button className="btn btn-light-outline" type="button" onClick={() => load(statusFilter)} disabled={loading}>
+            <Icon name="bi-arrow-clockwise" /> بازخوانی
+          </button>
+        </div>
+      </section>
+
+      {error && (
+        <section className="content-card grade-alert grade-alert-warning">
+          <strong>خطا</strong>
+          <p>{error}</p>
+        </section>
+      )}
+
+      {loading ? (
+        <p className="grade-empty">در حال بارگذاری اعتراض‌ها…</p>
+      ) : rows.length === 0 ? (
+        <p className="grade-empty">اعتراضی با این وضعیت ثبت نشده است.</p>
+      ) : (
+        <section className="content-card grade-panel">
+          <div className="grade-table-wrap">
+            <table className="grade-table">
+              <thead>
+                <tr>
+                  <th>دانشجو</th>
+                  <th>درس</th>
+                  <th>مؤلفه</th>
+                  <th>نمرهٔ فعلی</th>
+                  <th>نمرهٔ درخواستی</th>
+                  <th>دلیل</th>
+                  <th>وضعیت</th>
+                  <th>تاریخ</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.studentName}</strong>
+                      <small className="grade-objection-sub">{row.studentNumber}</small>
+                    </td>
+                    <td>{row.courseTitle}</td>
+                    <td>{row.itemTitle || "نمرهٔ نهایی"}</td>
+                    <td>{faNum(row.currentScore)}</td>
+                    <td>{faNum(row.requestedScore)}</td>
+                    <td className="grade-objection-reason-cell">{row.reason}</td>
+                    <td>
+                      <span className={`grade-status grade-status-${OBJECTION_STATUS_TONES[row.status] || "muted"}`}>
+                        {OBJECTION_STATUS_LABELS[row.status] || row.status}
+                      </span>
+                    </td>
+                    <td>{faDate(row.createdAt)}</td>
+                    <td>
+                      {["pending", "under_review"].includes(row.status) ? (
+                        <button className="btn btn-sm btn-primary" type="button" onClick={() => startReview(row)}>
+                          بررسی
+                        </button>
+                      ) : (
+                        <span className="grade-objection-sub">{row.response || "—"}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {reviewing && (
+        <form className="content-card grade-panel no-print" onSubmit={submitReview}>
+          <div className="grade-section-head">
+            <h2>بررسی اعتراض {reviewing.studentName}</h2>
+            <button className="btn btn-light-outline btn-sm" type="button" onClick={() => setReviewing(null)}>
+              بستن
+            </button>
+          </div>
+          <p className="grade-attendance-hint">{reviewing.reason}</p>
+          <div className="grade-objection-form">
+            <label className="form-label">
+              تصمیم
+              <select
+                className="form-select"
+                value={form.decision}
+                onChange={(event) => setForm((current) => ({ ...current, decision: event.target.value }))}
+              >
+                <option value="accept">پذیرش و اصلاح رسمی نمره</option>
+                <option value="reject">رد اعتراض</option>
+                <option value="under_review">در حال بررسی</option>
+              </select>
+            </label>
+            <label className="form-label">
+              نمرهٔ درخواستی دانشجو
+              <input className="form-control" value={faNum(reviewing.requestedScore)} readOnly />
+            </label>
+            <label className="form-label grade-objection-reason">
+              پاسخ به دانشجو
+              <textarea
+                className="form-control"
+                rows={2}
+                value={form.response}
+                onChange={(event) => setForm((current) => ({ ...current, response: event.target.value }))}
+                placeholder="پاسخ یا توضیح برای دانشجو (اختیاری)."
+              />
+            </label>
+          </div>
+          {formError && <p className="grade-form-error">{formError}</p>}
+          <div className="grade-toolbar-actions">
+            <button className="btn btn-primary" type="submit" disabled={busy}>
+              {busy ? "در حال ثبت…" : "ثبت تصمیم"}
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

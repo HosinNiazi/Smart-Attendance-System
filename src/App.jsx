@@ -144,6 +144,7 @@ const GradeApprovals = lazyNamed(loadGrades, "GradeApprovals");
 const GradeAnalytics = lazyNamed(loadGrades, "GradeAnalytics");
 const AcademicTerms = lazyNamed(loadGrades, "AcademicTerms");
 const CumulativeTranscripts = lazyNamed(loadGrades, "CumulativeTranscripts");
+const GradeObjections = lazyNamed(loadGrades, "GradeObjections");
 const Exams = lazyNamed(() => import("./components/Exams.jsx"), "Exams");
 const FaceEvents = lazyNamed(
   () => import("./components/FaceEvents.jsx"),
@@ -210,6 +211,7 @@ const navGroups = [
     items: [
       { id: "leave-requests", label: "مرخصی و توجیه", icon: "bi-calendar2-check" },
       { id: "objections", label: "اعتراض‌های حضور", icon: "bi-shield-exclamation" },
+      { id: "grade-objections", label: "اعتراض‌های نمره", icon: "bi-exclamation-diamond" },
     ],
   },
   {
@@ -282,6 +284,7 @@ const PAGE_PERMISSIONS = {
   terms: "courses.manage",
   "leave-requests": "leave.view",
   objections: "objections.view",
+  "grade-objections": "objections.view",
   profile: "profile.view",
   registrations: "registrations.manage",
   teachers: "teachers.view",
@@ -4937,6 +4940,7 @@ export default function App() {
               onRefresh={refreshObjections}
             />
           )}
+          {active === "grade-objections" && <GradeObjections notify={notify} />}
           {active === "class-live" && (
             <LiveClass
               onLoadSessions={fetchLiveSessions}
