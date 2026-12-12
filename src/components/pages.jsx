@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, EmptyState, Icon, PanelTitle, Select, SkeletonCards, SkeletonTable, StatCard, StudentAvatar, TablePager } from "./shared.jsx";
 import { useConfirm } from "./confirm.jsx";
 import { JalaliDateInput } from "./JalaliDateInput.jsx";
@@ -13,7 +13,11 @@ import { StudentTranscript, StudentGradeAnalysis } from "./Grades.jsx";
 import { HelpChat } from "../help/HelpChat.jsx";
 import MfaSettings from "./MfaSettings.jsx";
 import { PwaInstallButton } from "./PwaInstall.jsx";
-import { facultyMfaEndpoints, fetchAcademicTerms } from "../api/client.js";
+import {
+  bulkCourseTerm,
+  facultyMfaEndpoints,
+  fetchAcademicTerms,
+} from "../api/client.js";
 import {
   CLASSROOM_SCAN_INTERVAL_MS,
   FACE_MATCH_DISTANCE,
@@ -831,6 +835,8 @@ export function Courses({
   onPlanCourse,
   onImportCourses,
   onUpdateCourseMeta,
+  notify,
+  onRefresh,
 }) {
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -878,6 +884,103 @@ export function Courses({
   }, []);
   const termTitle = (termId) =>
     terms.find((term) => term.id === termId)?.title || "";
+
+  // ---- term filter, grouping and bulk operations ----
+  const [termFilter, setTermFilter] = useState("all");
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkMode, setBulkMode] = useState("assign");
+  const [bulkTermId, setBulkTermId] = useState("");
+  const [bulkSourceTermId, setBulkSourceTermId] = useState("");
+  const [bulkSelected, setBulkSelected] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState(null);
+
+  const filteredCourses = useMemo(() => {
+    if (termFilter === "all") return courses;
+    if (termFilter === "none") return courses.filter((course) => !course.termId);
+    return courses.filter((course) => course.termId === termFilter);
+  }, [courses, termFilter]);
+
+  // When a specific term is selected the list is already flat; otherwise group
+  // by term so the admin can see the whole faculty at a glance.
+  const courseGroups = useMemo(() => {
+    if (termFilter !== "all") {
+      return [
+        {
+          key: termFilter,
+          title:
+            termFilter === "none"
+              ? "بدون ترم"
+              : termTitle(termFilter) || "ترم نامشخص",
+          courses: filteredCourses,
+        },
+      ];
+    }
+    const map = new Map();
+    for (const course of courses) {
+      const key = course.termId || "none";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(course);
+    }
+    const ordered = [];
+    for (const term of terms) {
+      if (map.has(term.id))
+        ordered.push({ key: term.id, title: term.title, courses: map.get(term.id) });
+    }
+    for (const [key, list] of map.entries()) {
+      if (key === "none" || !terms.some((term) => term.id === key))
+        ordered.push({
+          key,
+          title: key === "none" ? "بدون ترم" : termTitle(key) || "ترم نامشخص",
+          courses: list,
+        });
+    }
+    return ordered;
+  }, [courses, terms, termFilter, filteredCourses]);
+
+  const toggleBulkCourse = (courseId) =>
+    setBulkSelected((current) =>
+      current.includes(courseId)
+        ? current.filter((id) => id !== courseId)
+        : [...current, courseId],
+    );
+
+  async function runBulkTerm() {
+    if (!bulkTermId) {
+      notify?.("ترم مقصد را انتخاب کنید.");
+      return;
+    }
+    if (bulkMode === "copy" && !bulkSourceTermId) {
+      notify?.("ترم مبدأ را انتخاب کنید.");
+      return;
+    }
+    if (bulkMode === "assign" && !bulkSelected.length) {
+      notify?.("حداقل یک درس را انتخاب کنید.");
+      return;
+    }
+    setBulkBusy(true);
+    setBulkResult(null);
+    try {
+      const payload =
+        bulkMode === "copy"
+          ? { action: "copy", sourceTermId: bulkSourceTermId, termId: bulkTermId }
+          : { action: "assign", courseIds: bulkSelected, termId: bulkTermId };
+      const result = await bulkCourseTerm(payload);
+      setBulkResult(result);
+      setBulkSelected([]);
+      notify?.(
+        bulkMode === "copy"
+          ? `${(result.created || []).length.toLocaleString("fa-IR")} درس به ترم جدید کپی شد.`
+          : `${(result.updated || []).length.toLocaleString("fa-IR")} درس منتقل شد.`,
+      );
+      await onRefresh?.();
+    } catch (error) {
+      notify?.(error.message || "عملیات گروهی ترم انجام نشد.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   const updateCourseForm = (key, value) =>
     setCourseForm((current) => ({ ...current, [key]: value }));
   const submitCourse = async (event) => {
@@ -1214,9 +1317,212 @@ export function Courses({
           </div>
         </form>
       )}
-      {courses.length ? (
-        <div className="course-grid">
-          {courses.map((c, i) => (
+      <section className="content-card course-term-toolbar">
+        <label className="form-label">
+          <Icon name="bi-funnel" /> فیلتر ترم
+          <Select
+            className="form-select"
+            value={termFilter}
+            onChange={(event) => setTermFilter(event.target.value)}
+          >
+            <option value="all">همهٔ ترم‌ها</option>
+            {terms.map((term) => (
+              <option key={term.id} value={term.id}>
+                {term.title}
+                {term.isCurrent ? " (جاری)" : ""}
+                {term.isClosed ? " (بسته)" : ""}
+              </option>
+            ))}
+            <option value="none">بدون ترم</option>
+          </Select>
+        </label>
+        <div className="course-term-toolbar-meta">
+          <span>{filteredCourses.length.toLocaleString("fa-IR")} درس</span>
+          {canAssignTeacher && (
+            <button
+              type="button"
+              className={`btn ${bulkOpen ? "btn-primary" : "btn-light-outline"}`}
+              onClick={() => {
+                setBulkOpen((value) => !value);
+                setBulkResult(null);
+              }}
+            >
+              <Icon name="bi-collection" /> عملیات گروهی ترم
+            </button>
+          )}
+        </div>
+      </section>
+
+      {bulkOpen && canAssignTeacher && (
+        <section className="content-card course-bulk-panel">
+          <div className="card-heading">
+            <div>
+              <h3>عملیات گروهی ترم</h3>
+              <p>
+                چند درس را به ترم دیگری منتقل کنید یا ساختار یک ترم را برای ترم
+                جدید کپی کنید.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="بستن"
+              onClick={() => setBulkOpen(false)}
+            >
+              <Icon name="bi-x-lg" />
+            </button>
+          </div>
+          <div className="course-bulk-modes">
+            <button
+              type="button"
+              className={`btn ${bulkMode === "assign" ? "btn-primary" : "btn-light-outline"}`}
+              onClick={() => setBulkMode("assign")}
+            >
+              انتساب درس‌ها به ترم
+            </button>
+            <button
+              type="button"
+              className={`btn ${bulkMode === "copy" ? "btn-primary" : "btn-light-outline"}`}
+              onClick={() => setBulkMode("copy")}
+            >
+              کپی کامل ترم
+            </button>
+          </div>
+
+          {bulkMode === "copy" ? (
+            <div className="course-bulk-grid">
+              <label className="form-label">
+                ترم مبدأ
+                <Select
+                  className="form-select"
+                  value={bulkSourceTermId}
+                  onChange={(event) => setBulkSourceTermId(event.target.value)}
+                >
+                  <option value="">— انتخاب ترم —</option>
+                  {terms.map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.title}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="form-label">
+                ترم مقصد
+                <Select
+                  className="form-select"
+                  value={bulkTermId}
+                  onChange={(event) => setBulkTermId(event.target.value)}
+                >
+                  <option value="">— انتخاب ترم —</option>
+                  {terms
+                    .filter((term) => !term.isClosed)
+                    .map((term) => (
+                      <option key={term.id} value={term.id}>
+                        {term.title}
+                      </option>
+                    ))}
+                </Select>
+              </label>
+            </div>
+          ) : (
+            <>
+              <div className="course-bulk-grid">
+                <label className="form-label">
+                  ترم مقصد
+                  <Select
+                    className="form-select"
+                    value={bulkTermId}
+                    onChange={(event) => setBulkTermId(event.target.value)}
+                  >
+                    <option value="">— انتخاب ترم —</option>
+                    {terms
+                      .filter((term) => !term.isClosed)
+                      .map((term) => (
+                        <option key={term.id} value={term.id}>
+                          {term.title}
+                        </option>
+                      ))}
+                  </Select>
+                </label>
+                <div className="form-label">
+                  درس‌های انتخاب‌شده
+                  <span className="course-bulk-count">
+                    {bulkSelected.length.toLocaleString("fa-IR")} درس
+                  </span>
+                </div>
+              </div>
+              <div className="course-bulk-list">
+                {courses.length ? (
+                  courses.map((course) => (
+                    <label key={course.id} className="course-bulk-item">
+                      <input
+                        type="checkbox"
+                        checked={bulkSelected.includes(course.databaseId)}
+                        onChange={() => toggleBulkCourse(course.databaseId)}
+                      />
+                      <span>
+                        <strong>{course.title}</strong>
+                        <small>
+                          {course.id} · {termTitle(course.termId) || "بدون ترم"}
+                        </small>
+                      </span>
+                    </label>
+                  ))
+                ) : (
+                  <small>درسی برای انتخاب وجود ندارد.</small>
+                )}
+              </div>
+            </>
+          )}
+
+          <div className="course-bulk-footer">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={runBulkTerm}
+              disabled={bulkBusy}
+            >
+              <Icon name="bi-check2-circle" />
+              {bulkBusy ? "در حال اجرا…" : bulkMode === "copy" ? "کپی ترم" : "انتقال درس‌ها"}
+            </button>
+          </div>
+
+          {bulkResult && (
+            <div className="course-bulk-result">
+              <p>
+                {(bulkResult.created || bulkResult.updated || []).length.toLocaleString(
+                  "fa-IR",
+                )}{" "}
+                مورد انجام شد.
+                {(bulkResult.skipped || []).length > 0 &&
+                  ` ${bulkResult.skipped.length.toLocaleString("fa-IR")} مورد رد شد.`}
+              </p>
+              {(bulkResult.skipped || []).length > 0 && (
+                <ul>
+                  {bulkResult.skipped.map((row, index) => (
+                    <li key={`${row.courseId}-${index}`}>
+                      {row.title || row.code || row.courseId}: {row.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {filteredCourses.length ? (
+        <div className="course-term-groups">
+          {courseGroups.map((group) => (
+            <section className="course-term-group" key={group.key}>
+              <div className="course-term-group-head">
+                <h2>
+                  <Icon name="bi-calendar-range" /> {group.title}
+                </h2>
+                <small>{group.courses.length.toLocaleString("fa-IR")} درس</small>
+              </div>
+              <div className="course-grid">
+                {group.courses.map((c, i) => (
             <div className="content-card course-card" key={c.id}>
               <div className={`course-banner banner-${i % 4}`}>
                 <span className="course-color">
@@ -1400,6 +1706,9 @@ export function Courses({
                 </button>
               </div>
             </div>
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       ) : (

@@ -143,6 +143,7 @@ const Gradebook = lazyNamed(loadGrades, "Gradebook");
 const GradeApprovals = lazyNamed(loadGrades, "GradeApprovals");
 const GradeAnalytics = lazyNamed(loadGrades, "GradeAnalytics");
 const AcademicTerms = lazyNamed(loadGrades, "AcademicTerms");
+const CumulativeTranscripts = lazyNamed(loadGrades, "CumulativeTranscripts");
 const Exams = lazyNamed(() => import("./components/Exams.jsx"), "Exams");
 const FaceEvents = lazyNamed(
   () => import("./components/FaceEvents.jsx"),
@@ -197,6 +198,11 @@ const navGroups = [
       { id: "gradebook", label: "ثبت نمرات", icon: "bi-clipboard-data" },
       { id: "grade-approvals", label: "تأیید نمرات", icon: "bi-patch-check" },
       { id: "grade-analytics", label: "تحلیل نمرات", icon: "bi-graph-up" },
+      {
+        id: "cumulative-transcripts",
+        label: "کارنامهٔ تجمعی",
+        icon: "bi-journal-text",
+      },
     ],
   },
   {
@@ -272,6 +278,7 @@ const PAGE_PERMISSIONS = {
   gradebook: "grades.manage",
   "grade-approvals": "grades.approve",
   "grade-analytics": "analytics.grades.view",
+  "cumulative-transcripts": "grades.manage",
   terms: "courses.manage",
   "leave-requests": "leave.view",
   objections: "objections.view",
@@ -4565,6 +4572,8 @@ export default function App() {
               teachers={teachers}
               canAssignTeacher={loginRole === "admin"}
               defaultTeacher={loginName}
+              notify={notify}
+              onRefresh={() => loadFromServer({ silent: true })}
               onAddCourse={addCourse}
               onAssignTeacher={async (courseId, teacherId) => {
                 try {
@@ -4652,6 +4661,9 @@ export default function App() {
           )}
           {active === "grade-approvals" && <GradeApprovals notify={notify} />}
           {active === "grade-analytics" && <GradeAnalytics notify={notify} />}
+          {active === "cumulative-transcripts" && (
+            <CumulativeTranscripts students={students} notify={notify} />
+          )}
           {active === "terms" && <AcademicTerms notify={notify} />}
           {active === "manual" && (
             <ManualAttendance

@@ -257,3 +257,59 @@
 :root[data-theme="dark"] .grade-history-save{background:#1e2a4a;color:#9db1ff}
 :root[data-theme="dark"] .grade-history-clear{background:#3a1f24;color:#ff9b95}
 :root[data-theme="dark"] .grade-history-import{background:#14322a;color:#7fe0b8}
+
+/* --------------------- package 2: daily grade operations ------------------- */
+.grade-attendance-panel .grade-attendance-hint{font-size:11px;color:#5b6577;line-height:2;margin:0 0 16px}
+.grade-attendance-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:16px}
+.grade-attendance-controls .form-label{min-width:150px;margin:0}
+.grade-attendance-result{margin-top:6px}
+.grade-attendance-result>small{display:block;color:#5b6577;margin-bottom:10px}
+.grade-item-source{display:inline-block;margin-inline-start:6px;padding:1px 6px;border-radius:6px;background:#e8f8f0;color:#157a55;font-size:9px!important}
+:root[data-theme="dark"] .grade-attendance-panel .grade-attendance-hint{color:#a9b6c9}
+:root[data-theme="dark"] .grade-attendance-result>small{color:#9aa9bd}
+:root[data-theme="dark"] .grade-item-source{background:#12332a;color:#6fdbb0}
+:root[data-theme="dark"] .grade-history-attendance{background:#14322a;color:#7fe0b8}
+
+/* cumulative transcript */
+.cumulative-document{background:#fff;border:1px solid #e6ebf3;border-radius:16px;padding:28px;box-shadow:0 14px 40px #17223810}
+.cumulative-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;border-bottom:2px solid #29387e;padding-bottom:16px;margin-bottom:18px}
+.cumulative-head h2{font-size:20px;margin:0 0 6px;color:#1f2d54}
+.cumulative-head p{margin:0;color:#5b6577;font-size:12px}
+.cumulative-meta{display:flex;flex-direction:column;gap:6px;font-size:11px;color:#5b6577;text-align:left}
+.cumulative-student{display:grid;grid-template-columns:2fr 1fr 1.5fr;gap:14px;background:#f7f9ff;border:1px solid #e6ebfa;border-radius:12px;padding:16px;margin-bottom:20px}
+.cumulative-student span{display:block;font-size:10px;color:#7c8aa1;margin-bottom:5px}
+.cumulative-student strong{font-size:13px;color:#26345a}
+.cumulative-term{margin-bottom:22px}
+.cumulative-term-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+.cumulative-term-head h3{font-size:14px;margin:0;color:#26345a}
+.cumulative-term-head small{font-size:11px;color:#5b6577}
+.cumulative-table{width:100%;border-collapse:collapse}
+.cumulative-table th,.cumulative-table td{border:1px solid #e6ebf3;padding:8px 10px;font-size:11px;text-align:right}
+.cumulative-table th{background:#f4f7ff;color:#41506b;font-weight:600}
+.cumulative-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;border-top:2px solid #29387e;padding-top:16px;margin-top:8px}
+.cumulative-summary>div{background:#f7f9ff;border:1px solid #e6ebfa;border-radius:10px;padding:12px;text-align:center}
+.cumulative-summary span{display:block;font-size:10px;color:#7c8aa1;margin-bottom:6px}
+.cumulative-summary strong{font-size:17px;color:#26345a}
+.cumulative-footer{display:flex;justify-content:space-between;font-size:11px;color:#5b6577;border-top:1px dashed #cfd8e8;margin-top:18px;padding-top:14px}
+:root[data-theme="dark"] .cumulative-document{background:#141e2c;border-color:var(--line);box-shadow:0 14px 40px #00000066}
+:root[data-theme="dark"] .cumulative-head{border-bottom-color:#8195ff}
+:root[data-theme="dark"] .cumulative-head h2,:root[data-theme="dark"] .cumulative-student strong,:root[data-theme="dark"] .cumulative-term-head h3,:root[data-theme="dark"] .cumulative-summary strong{color:var(--ink)}
+:root[data-theme="dark"] .cumulative-head p,:root[data-theme="dark"] .cumulative-meta,:root[data-theme="dark"] .cumulative-term-head small,:root[data-theme="dark"] .cumulative-footer{color:#a9b6c9}
+:root[data-theme="dark"] .cumulative-student,:root[data-theme="dark"] .cumulative-summary>div{background:#182334;border-color:var(--line)}
+:root[data-theme="dark"] .cumulative-table th,:root[data-theme="dark"] .cumulative-table td{border-color:var(--line)}
+:root[data-theme="dark"] .cumulative-table th{background:#1b283a;color:#c6d0e0}
+:root[data-theme="dark"] .cumulative-table td{color:#dfe6f2}
+:root[data-theme="dark"] .cumulative-summary{border-top-color:#8195ff}
+@media print{
+  .no-print, .sidebar, .topbar, .main-footer{display:none!important}
+  .cumulative-transcript-page{background:#fff!important}
+  .cumulative-transcript-page .grades-hero{display:none!important}
+  .cumulative-term{page-break-inside:avoid}
+  .cumulative-summary,.cumulative-footer{page-break-inside:avoid}
+  .cumulative-document{box-shadow:none;border:1px solid #ccc;padding:14px;border-radius:0}
+  .cumulative-head h2,.cumulative-student strong,.cumulative-term-head h3,.cumulative-summary strong{color:#111!important}
+  .cumulative-head p,.cumulative-meta,.cumulative-term-head small,.cumulative-footer{color:#444!important}
+  .cumulative-student,.cumulative-summary>div{background:#fff!important;border-color:#ddd!important}
+  .cumulative-table th{background:#eee!important;color:#111!important}
+  .cumulative-table td,.cumulative-table th{border-color:#bbb!important;color:#111!important}
+}

@@ -4627,7 +4627,7 @@ app.get(
           params,
         ),
         pool.query(
-          `SELECT c.id, c.code, c.title, c.teacher_name AS "teacherName", c.teacher_user_id AS "teacherUserId", c.room, c.weekday, to_char(c.start_time,'HH24:MI') AS "startTime", to_char(c.end_time,'HH24:MI') AS "endTime", c.term_id AS "termId", c.credits, c.passing_score AS "passingScore", c.level, COALESCE(array_agg(cs.student_id) FILTER (WHERE cs.student_id IS NOT NULL), '{}') AS "studentIds" FROM courses c LEFT JOIN course_students cs ON cs.course_id=c.id${courseRosterScope} WHERE c.organization_id=$1${courseScope} GROUP BY c.id ORDER BY c.title`,
+          `SELECT c.id, c.code, c.title, c.teacher_name AS "teacherName", c.teacher_user_id AS "teacherUserId", c.room, c.weekday, to_char(c.start_time,'HH24:MI') AS "startTime", to_char(c.end_time,'HH24:MI') AS "endTime", c.term_id AS "termId", (SELECT t.title FROM academic_terms t WHERE t.id=c.term_id) AS "termTitle", (SELECT t.code FROM academic_terms t WHERE t.id=c.term_id) AS "termCode", c.credits, c.passing_score AS "passingScore", c.level, COALESCE(array_agg(cs.student_id) FILTER (WHERE cs.student_id IS NOT NULL), '{}') AS "studentIds" FROM courses c LEFT JOIN course_students cs ON cs.course_id=c.id${courseRosterScope} WHERE c.organization_id=$1${courseScope} GROUP BY c.id ORDER BY c.title`,
           params,
         ),
         pool.query(

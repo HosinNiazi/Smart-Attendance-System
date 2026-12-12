@@ -11,6 +11,7 @@ import {
   fetchGradeHistory,
   fetchGradeSheet,
   fetchGradeSheetByCourse,
+  fetchCumulativeTranscript,
   fetchGradeSheets,
   fetchMyGradeAnalysis,
   fetchMyTranscript,
@@ -86,6 +87,7 @@ const HISTORY_ACTION_LABELS = {
   save: "ثبت / ویرایش",
   clear: "پاک‌کردن",
   import: "ورود از آزمون",
+  attendance: "همگام‌سازی حضور",
 };
 
 function statusBadge(status) {
@@ -114,6 +116,84 @@ function computeAverage(items, scoreMap) {
     partial: weight > 0 ? Math.round((total * 100) / weight * 100) / 100 : null,
     missing,
   };
+}
+
+/* ------------------------ Excel import / export --------------------------- */
+
+async function exportGradebookExcel({ course, items, students, computed, draft }) {
+  const XLSX = await import("xlsx-js-style");
+  const header = ["شماره دانشجویی", "نام دانشجو", ...items.map((item) => item.title), "نهایی"];
+  const rows = students.map((student) => {
+    const result = computed[student.id] || {};
+    return [
+      student.studentNumber || "",
+      student.fullName,
+      ...items.map((item) => {
+        const value = draft[`${student.id}:${item.id}`];
+        return value === undefined || value === "" ? "" : Number(value);
+      }),
+      result.average === null || result.average === undefined ? "" : result.average,
+    ];
+  });
+  const sheet = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  sheet["!cols"] = [
+    { wch: 16 },
+    { wch: 28 },
+    ...items.map(() => ({ wch: 14 })),
+    { wch: 10 },
+  ];
+  sheet["!views"] = [{ RTL: true }];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "نمرات");
+  const safe = String(course?.title || "grades").replace(/[\\/:*?"<>|]+/g, "-");
+  XLSX.writeFile(workbook, `نمرات-${safe}.xlsx`);
+}
+
+async function parseGradebookFile(file, { students, items }) {
+  const XLSX = await import("xlsx-js-style");
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const table = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+  if (!table.length) throw new Error("فایل خالی است.");
+  const header = (table[0] || []).map((cell) => String(cell).trim());
+  const byNumber = new Map(
+    students.filter((s) => s.studentNumber).map((s) => [String(s.studentNumber).trim(), s]),
+  );
+  const byName = new Map(students.map((s) => [String(s.fullName).trim(), s]));
+
+  // Map header columns to components. Fall back to positional order (after the
+  // two identity columns) when the header is not recognised.
+  const colToItem = new Map();
+  items.forEach((item, index) => {
+    const found = header.findIndex((cell) => cell && cell === String(item.title).trim());
+    colToItem.set(found >= 0 ? found : index + 2, item);
+  });
+
+  const scores = [];
+  const unknown = [];
+  for (let r = 1; r < table.length; r += 1) {
+    const row = table[r] || [];
+    const number = String(row[0] ?? "").trim();
+    const name = String(row[1] ?? "").trim();
+    const student = byNumber.get(number) || byName.get(name);
+    if (!student) {
+      if (number || name) unknown.push(number || name);
+      continue;
+    }
+    for (const [col, item] of colToItem.entries()) {
+      const raw = row[col];
+      if (raw === "" || raw === null || raw === undefined) continue;
+      const value = Number(String(raw).replace(/[٫,/]/g, "."));
+      if (!Number.isFinite(value)) continue;
+      scores.push({
+        studentId: student.id,
+        itemId: item.id,
+        score: Math.min(Number(item.maxScore), Math.max(0, value)),
+      });
+    }
+  }
+  return { scores, unknown };
 }
 
 function BarChart({ buckets = [] }) {
@@ -323,6 +403,60 @@ export function Gradebook({ courses = [], notify }) {
   const [importExam, setImportExam] = useState("");
   const [history, setHistory] = useState([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [terms, setTerms] = useState([]);
+  const [termFilter, setTermFilter] = useState("all");
+  const [attendanceOpen, setAttendanceOpen] = useState(false);
+  const [attendanceWeight, setAttendanceWeight] = useState(10);
+  const [attendanceMax, setAttendanceMax] = useState(20);
+  const [attendanceBusy, setAttendanceBusy] = useState(false);
+  const [attendanceResult, setAttendanceResult] = useState(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const fileInputRef = React.useRef(null);
+
+  useEffect(() => {
+    fetchAcademicTerms()
+      .then((result) => setTerms(result.terms || []))
+      .catch(() => {});
+  }, []);
+
+  const termTitleFor = (termId) =>
+    terms.find((term) => term.id === termId)?.title || "بدون ترم";
+
+  const filteredCourseOptions =
+    termFilter === "all"
+      ? courseOptions
+      : termFilter === "none"
+        ? courseOptions.filter((course) => !course.termId)
+        : courseOptions.filter((course) => course.termId === termFilter);
+
+  useEffect(() => {
+    if (!courseId) return;
+    if (!filteredCourseOptions.some((course) => course.databaseId === courseId)) {
+      setCourseId(filteredCourseOptions[0]?.databaseId || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [termFilter]);
+
+  // Group the course picker by term so a teacher with many classes can find the
+  // right one quickly.
+  const courseOptionGroups = useMemo(() => {
+    const map = new Map();
+    for (const course of filteredCourseOptions) {
+      const key = course.termId || "none";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(course);
+    }
+    const groups = [];
+    for (const term of terms) {
+      if (map.has(term.id))
+        groups.push({ key: term.id, title: term.title, courses: map.get(term.id) });
+    }
+    for (const [key, list] of map.entries()) {
+      if (key === "none" || !terms.some((term) => term.id === key))
+        groups.push({ key, title: key === "none" ? "بدون ترم" : termTitleFor(key), courses: list });
+    }
+    return groups;
+  }, [filteredCourseOptions, terms]);
 
   const items = data?.items || [];
   const students = data?.students || [];
@@ -371,10 +505,16 @@ export function Gradebook({ courses = [], notify }) {
 
   async function persistScores() {
     if (!sheet) return;
+    const attendanceItems = new Set(
+      items.filter((item) => item.source === "attendance").map((item) => item.id),
+    );
     const scores = [];
     for (const [key, value] of Object.entries(draft)) {
       if (value === "" || value === undefined) continue;
       const [studentId, itemId] = key.split(":");
+      // Attendance-derived components are owned by the sync endpoint; saving
+      // them here would silently reset their source to "manual".
+      if (attendanceItems.has(itemId)) continue;
       scores.push({ studentId, itemId, score: Number(value) });
     }
     if (!scores.length) {
@@ -504,6 +644,71 @@ export function Gradebook({ courses = [], notify }) {
     }
   }
 
+  async function exportScores() {
+    if (!data || !sheet) return;
+    try {
+      await exportGradebookExcel({
+        course: data.course,
+        items,
+        students,
+        computed,
+        draft,
+      });
+      notify?.("فایل اکسل نمرات ساخته شد.");
+    } catch (error) {
+      notify?.(error.message || "ساخت فایل اکسل انجام نشد.");
+    }
+  }
+
+  async function importFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !sheet) return;
+    setImportBusy(true);
+    try {
+      const { scores, unknown } = await parseGradebookFile(file, { students, items });
+      if (!scores.length)
+        throw new Error("هیچ نمره‌ای برای وارد کردن پیدا نشد. قالب فایل خروجی را رعایت کنید.");
+      await saveGradeScores(sheet.id, scores);
+      notify?.(
+        `${faNum(scores.length, 0)} نمره از فایل وارد شد.` +
+          (unknown.length ? ` ${unknown.length.toLocaleString("fa-IR")} سطر ناشناس نادیده گرفته شد.` : ""),
+      );
+      await load();
+    } catch (error) {
+      notify?.(error.message || "ورود نمرات از فایل انجام نشد.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function syncAttendance() {
+    if (!sheet) return;
+    const weight = Number(attendanceWeight);
+    if (!(weight > 0) || weight > 100) {
+      notify?.("وزن مؤلفهٔ حضور باید بین ۰ و ۱۰۰ باشد.");
+      return;
+    }
+    setAttendanceBusy(true);
+    try {
+      const result = await syncAttendanceComponent(sheet.id, {
+        weight,
+        maxScore: Number(attendanceMax) || 20,
+      });
+      setAttendanceResult(result);
+      notify?.(
+        `مؤلفهٔ حضور برای ${faNum(result.synced, 0)} دانشجو بر اساس ${faNum(result.sessions, 0)} جلسه محاسبه شد.`,
+      );
+      await load();
+    } catch (error) {
+      notify?.(error.message || "محاسبهٔ مؤلفهٔ حضور انجام نشد.");
+    } finally {
+      setAttendanceBusy(false);
+    }
+  }
+
+  const hasAttendanceItem = items.some((item) => item.source === "attendance");
+
   const totalWeight = itemRows.reduce((sum, item) => sum + Number(item.weight || 0), 0);
 
   return (
@@ -519,6 +724,24 @@ export function Gradebook({ courses = [], notify }) {
 
       <section className="content-card grade-toolbar">
         <label className="form-label">
+          <Icon name="bi-funnel" /> فیلتر ترم
+          <select
+            className="form-select"
+            value={termFilter}
+            onChange={(event) => setTermFilter(event.target.value)}
+          >
+            <option value="all">همهٔ ترم‌ها</option>
+            {terms.map((term) => (
+              <option key={term.id} value={term.id}>
+                {term.title}
+                {term.isCurrent ? " (جاری)" : ""}
+                {term.isClosed ? " (بسته)" : ""}
+              </option>
+            ))}
+            <option value="none">بدون ترم</option>
+          </select>
+        </label>
+        <label className="form-label">
           درس
           <select
             className="form-select"
@@ -526,10 +749,14 @@ export function Gradebook({ courses = [], notify }) {
             onChange={(event) => setCourseId(event.target.value)}
           >
             <option value="">انتخاب درس…</option>
-            {courseOptions.map((course) => (
-              <option key={course.databaseId} value={course.databaseId}>
-                {course.title} — {course.termId ? "ترم‌دار" : "بدون ترم"}
-              </option>
+            {courseOptionGroups.map((group) => (
+              <optgroup key={group.key} label={group.title}>
+                {group.courses.map((course) => (
+                  <option key={course.databaseId} value={course.databaseId}>
+                    {course.title}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
@@ -544,6 +771,32 @@ export function Gradebook({ courses = [], notify }) {
           <button className="btn btn-light-outline" type="button" onClick={() => setItemEditor((v) => !v)} disabled={!sheet || locked}>
             <Icon name="bi-sliders" /> مؤلفه‌ها
           </button>
+          <button
+            className={`btn ${attendanceOpen ? "btn-primary" : "btn-light-outline"}`}
+            type="button"
+            onClick={() => setAttendanceOpen((value) => !value)}
+            disabled={!sheet || locked}
+          >
+            <Icon name="bi-calendar-check" /> مؤلفهٔ حضور
+          </button>
+          <button className="btn btn-light-outline" type="button" onClick={exportScores} disabled={!sheet || !students.length}>
+            <Icon name="bi-file-earmark-excel" /> خروجی اکسل
+          </button>
+          <button
+            className="btn btn-light-outline"
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={!sheet || locked || importBusy}
+          >
+            <Icon name="bi-upload" /> ورود از اکسل
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            hidden
+            onChange={importFile}
+          />
           <button className="btn btn-light-outline" type="button" onClick={() => load()} disabled={!sheet}>
             <Icon name="bi-arrow-clockwise" /> بازخوانی
           </button>
@@ -685,6 +938,81 @@ export function Gradebook({ courses = [], notify }) {
         </section>
       )}
 
+      {attendanceOpen && (
+        <section className="content-card grade-attendance-panel">
+          <div className="grade-section-head">
+            <h2><Icon name="bi-calendar-check" /> مؤلفهٔ نمره بر اساس حضور</h2>
+            {hasAttendanceItem && <small>این درس مؤلفهٔ حضور دارد؛ محاسبهٔ مجدد نمرات را به‌روز می‌کند.</small>}
+          </div>
+          <p className="grade-attendance-hint">
+            درصد حضور از جلسات ثبت‌شدهٔ درس محاسبه می‌شود (حاضر، تأخیر و موجه کامل؛
+            ترک کلاس نیمه؛ غایب صفر). سپس به‌صورت خودکار به نمره تبدیل و ثبت می‌گردد.
+          </p>
+          <div className="grade-attendance-controls">
+            <label className="form-label">
+              وزن مؤلفه (٪)
+              <input
+                type="number"
+                min="0.5"
+                max="100"
+                step="0.5"
+                className="form-control"
+                value={attendanceWeight}
+                onChange={(event) => setAttendanceWeight(event.target.value)}
+              />
+            </label>
+            <label className="form-label">
+              حداکثر نمره
+              <input
+                type="number"
+                min="1"
+                max="1000"
+                step="0.5"
+                className="form-control"
+                value={attendanceMax}
+                onChange={(event) => setAttendanceMax(event.target.value)}
+              />
+            </label>
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={syncAttendance}
+              disabled={attendanceBusy || !sheet}
+            >
+              <Icon name="bi-arrow-repeat" />
+              {attendanceBusy ? "در حال محاسبه…" : hasAttendanceItem ? "به‌روزرسانی نمرات حضور" : "ساخت مؤلفهٔ حضور"}
+            </button>
+          </div>
+          {attendanceResult && (
+            <div className="grade-attendance-result">
+              <small>
+                {faNum(attendanceResult.sessions, 0)} جلسه • {faNum(attendanceResult.synced, 0)} دانشجو
+              </small>
+              <div className="grade-table-wrap">
+                <table className="grade-table">
+                  <thead>
+                    <tr>
+                      <th>دانشجو</th>
+                      <th>درصد حضور</th>
+                      <th>نمره</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attendanceResult.attendance.map((row) => (
+                      <tr key={row.studentId}>
+                        <td>{row.fullName}</td>
+                        <td>{faNum(row.percent)}٪</td>
+                        <td>{faNum(row.score)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {historyOpen && (
         <section className="content-card grade-history">
           <div className="grade-section-head">
@@ -777,6 +1105,9 @@ export function Gradebook({ courses = [], notify }) {
                       <th key={item.id}>
                         {item.title}
                         <small>{faNum(item.weight, 0)}٪</small>
+                        {item.source === "attendance" && (
+                          <small className="grade-item-source">حضور</small>
+                        )}
                       </th>
                     ))}
                     <th>نهایی</th>
@@ -807,8 +1138,15 @@ export function Gradebook({ courses = [], notify }) {
                                   step="0.25"
                                   className="form-control grade-score-input"
                                   value={draft[key] ?? ""}
-                                  placeholder="تعیین‌نشده"
-                                  disabled={locked}
+                                  placeholder={
+                                    item.source === "attendance" ? "از حضور" : "تعیین‌نشده"
+                                  }
+                                  disabled={locked || item.source === "attendance"}
+                                  title={
+                                    item.source === "attendance"
+                                      ? "این نمره از سامانهٔ حضور محاسبه می‌شود."
+                                      : undefined
+                                  }
                                   onChange={(event) => {
                                     const value = event.target.value;
                                     const clamped =
@@ -818,7 +1156,7 @@ export function Gradebook({ courses = [], notify }) {
                                     setDraft((current) => ({ ...current, [key]: clamped }));
                                   }}
                                 />
-                                {score && !locked && (
+                                {score && !locked && item.source !== "attendance" && (
                                   <button
                                     className="grade-score-clear"
                                     type="button"
@@ -1495,6 +1833,189 @@ export function StudentGradeAnalysis({ notify }) {
           </table>
         </div>
       </section>
+    </div>
+  );
+}
+
+/* ---------------------- cumulative transcript (admin) -------------------- */
+
+export function CumulativeTranscripts({ students = [], notify }) {
+  const [query, setQuery] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const filtered = useMemo(() => {
+    const needle = query.trim();
+    if (!needle) return students.slice(0, 30);
+    return students
+      .filter(
+        (student) =>
+          student.name?.includes(needle) || String(student.id).includes(needle),
+      )
+      .slice(0, 30);
+  }, [students, query]);
+
+  async function load(target = studentId) {
+    if (!target) {
+      notify?.("یک دانشجو را انتخاب کنید.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      setData(await fetchCumulativeTranscript(target));
+    } catch (err) {
+      setData(null);
+      setError(err.message || "بارگذاری کارنامهٔ تجمعی انجام نشد.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="grades-page cumulative-transcript-page">
+      <header className="grades-hero">
+        <div>
+          <span className="grades-eyebrow"><i /> بایگانی تحصیلی</span>
+          <h1>کارنامهٔ تجمعی دانشجو</h1>
+          <p>همهٔ ترم‌های منتشرشده در یک نما، همراه با معدل تجمعی و نسخهٔ قابل چاپ برای بایگانی.</p>
+        </div>
+        <span className="grades-hero-mark"><Icon name="bi-journal-text" /></span>
+      </header>
+
+      <section className="content-card grade-toolbar cumulative-toolbar no-print">
+        <label className="form-label">
+          جست‌وجوی دانشجو
+          <input
+            className="form-control"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="نام یا شمارهٔ دانشجویی"
+          />
+        </label>
+        <label className="form-label">
+          دانشجو
+          <select
+            className="form-select"
+            value={studentId}
+            onChange={(event) => {
+              setStudentId(event.target.value);
+              if (event.target.value) load(event.target.value);
+            }}
+          >
+            <option value="">— انتخاب دانشجو —</option>
+            {filtered.map((student) => (
+              <option key={student.databaseId} value={student.databaseId}>
+                {student.name} ({student.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="grade-toolbar-actions">
+          <button className="btn btn-primary" type="button" onClick={() => load()} disabled={loading}>
+            <Icon name="bi-arrow-clockwise" /> {loading ? "در حال بارگذاری…" : "نمایش کارنامه"}
+          </button>
+          <button
+            className="btn btn-light-outline"
+            type="button"
+            onClick={() => window.print()}
+            disabled={!data || !data.terms.length}
+          >
+            <Icon name="bi-printer" /> چاپ / PDF
+          </button>
+        </div>
+      </section>
+
+      {error && (
+        <section className="content-card grade-alert grade-alert-warning no-print">
+          <strong>کارنامه در دسترس نیست</strong>
+          <p>{error}</p>
+        </section>
+      )}
+
+      {!data ? (
+        <p className="grade-empty no-print">برای مشاهده، یک دانشجو را انتخاب کنید.</p>
+      ) : !data.terms.length ? (
+        <section className="content-card grade-alert grade-alert-warning no-print">
+          <strong>هنوز کارنامه‌ای منتشر نشده است</strong>
+          <p>پس از تأیید و انتشار برگه‌های نمره، کارنامهٔ تجمعی این دانشجو ساخته می‌شود.</p>
+        </section>
+      ) : (
+        <div className="cumulative-document">
+          <header className="cumulative-head">
+            <div>
+              <h2>{data.organization.name}</h2>
+              <p>کارنامهٔ تجمعی تحصیلی</p>
+            </div>
+            <div className="cumulative-meta">
+              <span>تاریخ چاپ: {faDate(data.generatedAt)}</span>
+              <span>تعداد ترم: {faNum(data.terms.length, 0)}</span>
+            </div>
+          </header>
+
+          <section className="cumulative-student">
+            <div><span>نام و نام خانوادگی</span><strong>{data.student.fullName}</strong></div>
+            <div><span>شمارهٔ دانشجویی</span><strong>{data.student.studentNumber || "—"}</strong></div>
+            <div><span>رشته / پایه</span><strong>{data.student.major || "—"}</strong></div>
+          </section>
+
+          {data.terms.map((term) => (
+            <section className="cumulative-term" key={term.termId || term.termTitle}>
+              <div className="cumulative-term-head">
+                <h3>{term.termTitle}</h3>
+                <small>
+                  معدل ترم: <strong>{faNum(term.gpa)}</strong> · واحد: {faNum(term.passedCredits)} از{" "}
+                  {faNum(term.totalCredits)}
+                </small>
+              </div>
+              <table className="grade-table cumulative-table">
+                <thead>
+                  <tr>
+                    <th>کد</th>
+                    <th>نام درس</th>
+                    <th>واحد</th>
+                    <th>استاد</th>
+                    <th>نمره</th>
+                    <th>وضعیت</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {term.courses.map((course) => (
+                    <tr key={course.sheetId || course.courseId}>
+                      <td>{course.code}</td>
+                      <td>{course.title}</td>
+                      <td>{faNum(course.credits, 1)}</td>
+                      <td>{course.teacherName || "—"}</td>
+                      <td><strong>{faNum(course.average)}</strong></td>
+                      <td>
+                        {course.passed === null
+                          ? "—"
+                          : course.passed
+                            ? "قبول"
+                            : "مشروط"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+
+          <section className="cumulative-summary">
+            <div><span>معدل تجمعی</span><strong>{faNum(data.cumulative.gpa)}</strong></div>
+            <div><span>مجموع واحد</span><strong>{faNum(data.cumulative.totalCredits)}</strong></div>
+            <div><span>واحد قبولی</span><strong>{faNum(data.cumulative.passedCredits)}</strong></div>
+            <div><span>درس‌های نمره‌دار</span><strong>{faNum(data.cumulative.gradedCourses, 0)}</strong></div>
+          </section>
+
+          <footer className="cumulative-footer">
+            <span>مهر و امضای مدیر آموزش</span>
+            <span>{data.organization.name}</span>
+          </footer>
+        </div>
+      )}
     </div>
   );
 }

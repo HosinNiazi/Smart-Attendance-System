@@ -106,6 +106,8 @@ export function adaptBootstrap(data) {
     count: (course.studentIds || []).length,
     databaseId: course.id,
     termId: course.termId || null,
+    termTitle: course.termTitle || "",
+    termCode: course.termCode || "",
     credits: course.credits == null ? 3 : Number(course.credits),
     passingScore: course.passingScore == null ? 10 : Number(course.passingScore),
     level: course.level || "faculty",

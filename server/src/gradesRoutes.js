@@ -482,6 +482,224 @@ export function registerGradeRoutes(app, deps) {
     }),
   );
 
+  /* ----------------------- bulk term assignment/copy ----------------------- */
+
+  // Moving a whole term's courses or copying them into a new term is a common
+  // start-of-term chore. These endpoints are deliberately guarded: a course that
+  // already has grades or a locked grade sheet is never moved silently.
+  const bulkTermSchema = z
+    .object({
+      action: z.enum(["assign", "copy"]),
+      termId: id,
+      sourceTermId: id.optional(),
+      courseIds: z.array(id).max(500).optional(),
+    })
+    .refine((body) => body.action !== "copy" || Boolean(body.sourceTermId), {
+      message: "برای کپی ترم، ترم مبدأ لازم است.",
+    })
+    .refine((body) => body.action !== "assign" || (body.courseIds || []).length > 0, {
+      message: "حداقل یک درس برای انتساب انتخاب کنید.",
+    });
+
+  async function assertOpenTerm(client, orgId, termId) {
+    const { rows } = await client.query(
+      `SELECT id, title, is_closed FROM academic_terms WHERE id = $1 AND organization_id = $2`,
+      [termId, orgId],
+    );
+    if (!rows[0]) throw httpError(422, "ترم انتخابی معتبر نیست.");
+    if (rows[0].is_closed) throw httpError(409, "ترم بسته‌شده قابل تغییر نیست.");
+    return rows[0];
+  }
+
+  app.post(
+    "/api/courses/bulk-term",
+    authorize("admin"),
+    validate(bulkTermSchema),
+    asyncRoute(async (req, res) => {
+      const { action, termId, sourceTermId, courseIds = [] } = req.body;
+      const result = await withTransaction(async (client) => {
+        const target = await assertOpenTerm(client, req.user.org, termId);
+        const skipped = [];
+        const updated = [];
+        const created = [];
+
+        if (action === "assign") {
+          for (const courseId of courseIds) {
+            const { rows: courseRows } = await client.query(
+              `SELECT c.id, c.code, c.title, c.term_id FROM courses c
+                WHERE c.organization_id = $1 AND c.id = $2`,
+              [req.user.org, courseId],
+            );
+            const course = courseRows[0];
+            if (!course) {
+              skipped.push({ courseId, code: "", title: "", reason: "درس پیدا نشد." });
+              continue;
+            }
+            if (String(course.term_id || "") === String(termId)) {
+              skipped.push({
+                courseId,
+                code: course.code,
+                title: course.title,
+                reason: "این درس هم‌اکنون در ترم مقصد است.",
+              });
+              continue;
+            }
+            const { rows: sheetRows } = await client.query(
+              `SELECT id, status FROM grade_sheets
+                WHERE organization_id = $1 AND course_id = $2`,
+              [req.user.org, courseId],
+            );
+            const sheet = sheetRows[0];
+            if (sheet && !["draft", "rejected"].includes(sheet.status)) {
+              skipped.push({
+                courseId,
+                code: course.code,
+                title: course.title,
+                reason: "برگهٔ نمرهٔ ارسال‌شده دارد.",
+              });
+              continue;
+            }
+            const { rows: used } = await client.query(
+              `SELECT 1 FROM student_grades sg
+                 JOIN grade_items gi ON gi.id = sg.grade_item_id
+                WHERE gi.course_id = $1 LIMIT 1`,
+              [courseId],
+            );
+            if (used[0]) {
+              skipped.push({
+                courseId,
+                code: course.code,
+                title: course.title,
+                reason: "نمره ثبت شده دارد.",
+              });
+              continue;
+            }
+            const { rows: dup } = await client.query(
+              `SELECT code, title FROM courses
+                WHERE organization_id = $1 AND id <> $2 AND term_id = $3
+                  AND (lower(code) = lower($4) OR lower(title) = lower($5))`,
+              [req.user.org, courseId, termId, course.code, course.title],
+            );
+            if (dup[0]) {
+              skipped.push({
+                courseId,
+                code: course.code,
+                title: course.title,
+                reason: "در ترم مقصد درسی با همین کد یا عنوان وجود دارد.",
+              });
+              continue;
+            }
+            await client.query(
+              `UPDATE courses SET term_id = $1, updated_at = now()
+                WHERE id = $2 AND organization_id = $3`,
+              [termId, courseId, req.user.org],
+            );
+            if (sheet)
+              await client.query(
+                `UPDATE grade_sheets SET term_id = $1, updated_at = now() WHERE id = $2`,
+                [termId, sheet.id],
+              );
+            updated.push({ courseId, code: course.code, title: course.title });
+          }
+        } else {
+          if (sourceTermId === termId)
+            throw httpError(422, "ترم مبدأ و مقصد نمی‌توانند یکی باشند.");
+          // The source term may already be closed (that is exactly when a term
+          // gets copied), so only the target term has to be open.
+          const { rows: sourceTermRows } = await client.query(
+            `SELECT 1 FROM academic_terms WHERE id = $1 AND organization_id = $2`,
+            [sourceTermId, req.user.org],
+          );
+          if (!sourceTermRows[0]) throw httpError(422, "ترم مبدأ معتبر نیست.");
+          const { rows: sourceCourses } = await client.query(
+            `SELECT * FROM courses WHERE organization_id = $1 AND term_id = $2
+              ORDER BY title`,
+            [req.user.org, sourceTermId],
+          );
+          for (const course of sourceCourses) {
+            const { rows: dup } = await client.query(
+              `SELECT 1 FROM courses
+                WHERE organization_id = $1 AND term_id = $2
+                  AND (lower(code) = lower($3) OR lower(title) = lower($4))
+                LIMIT 1`,
+              [req.user.org, termId, course.code, course.title],
+            );
+            if (dup[0]) {
+              skipped.push({
+                courseId: course.id,
+                code: course.code,
+                title: course.title,
+                reason: "در ترم مقصد درسی با همین کد یا عنوان وجود دارد.",
+              });
+              continue;
+            }
+            const { rows: inserted } = await client.query(
+              `INSERT INTO courses
+                 (organization_id, code, title, teacher_name, teacher_user_id, room,
+                  weekday, start_time, end_time, term_id, credits, passing_score, level)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+               RETURNING id, code, title`,
+              [
+                req.user.org,
+                course.code,
+                course.title,
+                course.teacher_name,
+                course.teacher_user_id,
+                course.room,
+                course.weekday,
+                course.start_time,
+                course.end_time,
+                termId,
+                course.credits,
+                course.passing_score,
+                course.level,
+              ],
+            );
+            const newCourse = inserted[0];
+            await client.query(
+              `INSERT INTO course_students (course_id, student_id)
+               SELECT $1, student_id FROM course_students WHERE course_id = $2`,
+              [newCourse.id, course.id],
+            );
+            // Recreate the component structure (never the scores), so the new
+            // term starts with the same weights but a clean sheet.
+            await client.query(
+              `INSERT INTO grade_items
+                 (organization_id, course_id, title, kind, weight, max_score,
+                  position, source, exam_id, created_by)
+               SELECT $1, $2, title, kind, weight, max_score, position, source,
+                      NULL, $3
+                 FROM grade_items WHERE course_id = $4
+               ON CONFLICT (course_id, title) DO NOTHING`,
+              [req.user.org, newCourse.id, req.user.sub, course.id],
+            );
+            created.push({ courseId: newCourse.id, code: newCourse.code, title: newCourse.title });
+          }
+          if (created.length)
+            await audit(client, req.user.org, req.user.sub, "copy", "academic_term", termId, {
+              from: sourceTermId,
+              created: created.length,
+            });
+        }
+
+        if (action === "assign" && updated.length)
+          await audit(client, req.user.org, req.user.sub, "assign", "academic_term", termId, {
+            updated: updated.length,
+            skipped: skipped.length,
+          });
+
+        return {
+          action,
+          term: { id: target.id, title: target.title },
+          updated,
+          created,
+          skipped,
+        };
+      });
+      res.json(result);
+    }),
+  );
+
   /* ----------------------------- grade items ------------------------------- */
 
   app.get(
@@ -601,6 +819,181 @@ export function registerGradeRoutes(app, deps) {
         });
       });
       res.json({ ok: true, warnings });
+    }),
+  );
+
+  /* ------------------------- attendance component -------------------------- */
+
+  // Attendance is already captured per session; this turns it into a graded
+  // component without the teacher re-typing numbers. It can be created or
+  // re-synced while the sheet is still editable.
+  const attendanceComponentSchema = z.object({
+    title: z.string().trim().min(1).max(120).optional(),
+    weight: z.coerce.number().positive().max(100),
+    maxScore: z.coerce.number().positive().max(1000).default(20),
+  });
+
+  app.post(
+    "/api/grades/sheets/:sheetId/attendance-component",
+    authorize("admin", "teacher"),
+    validate(attendanceComponentSchema),
+    asyncRoute(async (req, res) => {
+      const sheet = await loadSheetRow(pool, req.params.sheetId, req.user.org);
+      const course = await loadCourse(req, sheet.course_id);
+      if (isTeacher(req) && course.teacher_user_id !== req.user.sub)
+        throw httpError(403, "این درس به شما تخصیص نیافته است.");
+      if (!["draft", "rejected"].includes(sheet.status))
+        throw httpError(
+          409,
+          "پس از ارسال، تغییر مؤلفهٔ حضور ممکن نیست؛ از مدیر درخواست تغییر کنید.",
+        );
+
+      const { rows: sessionRows } = await pool.query(
+        `SELECT count(*)::int AS count FROM class_sessions
+          WHERE course_id = $1 AND status <> 'cancelled'`,
+        [course.id],
+      );
+      if (!sessionRows[0]?.count)
+        throw httpError(422, "برای این درس هیچ جلسه‌ای ثبت نشده است.");
+
+      const { rows: recordRows } = await pool.query(
+        `SELECT ar.student_id, ar.status
+           FROM attendance_records ar
+           JOIN class_sessions s ON s.id = ar.session_id
+          WHERE s.course_id = $1 AND s.status <> 'cancelled'
+            AND ar.status <> 'unmarked'`,
+        [course.id],
+      );
+      const { rows: studentRows } = await pool.query(
+        `SELECT cs.student_id, st.full_name
+           FROM course_students cs
+           JOIN students st ON st.id = cs.student_id
+          WHERE cs.course_id = $1`,
+        [course.id],
+      );
+
+      const weightByStatus = {
+        present: 1,
+        late: 1,
+        excused: 1,
+        left_early: 0.5,
+        absent: 0,
+      };
+      const stats = new Map();
+      for (const record of recordRows) {
+        const stat = stats.get(record.student_id) || { total: 0, credit: 0 };
+        stat.total += 1;
+        stat.credit += weightByStatus[record.status] ?? 0;
+        stats.set(record.student_id, stat);
+      }
+      const maxScore = Number(req.body.maxScore);
+      const title = req.body.title || "حضور و غیاب";
+      const outcomes = studentRows.map((student) => {
+        const stat = stats.get(student.student_id) || { total: 0, credit: 0 };
+        const percent =
+          stat.total > 0 ? Math.round((stat.credit / stat.total) * 10000) / 100 : 0;
+        const score = Math.round((percent / 100) * maxScore * 100) / 100;
+        return {
+          studentId: student.student_id,
+          fullName: student.full_name,
+          percent,
+          score,
+        };
+      });
+
+      const result = await withTransaction(async (client) => {
+        const { rows: existing } = await client.query(
+          `SELECT * FROM grade_items
+            WHERE course_id = $1 AND source = 'attendance'
+            ORDER BY position LIMIT 1`,
+          [course.id],
+        );
+        let itemId;
+        if (existing[0]) {
+          itemId = existing[0].id;
+          await client.query(
+            `UPDATE grade_items
+                SET title = $1, weight = $2, max_score = $3
+              WHERE id = $4`,
+            [title, req.body.weight, maxScore, itemId],
+          );
+        } else {
+          const { rows: positionRows } = await client.query(
+            `SELECT COALESCE(MAX(position), 0)::int + 1 AS next
+               FROM grade_items WHERE course_id = $1`,
+            [course.id],
+          );
+          const { rows: inserted } = await client.query(
+            `INSERT INTO grade_items
+               (organization_id, course_id, title, kind, weight, max_score,
+                position, source, created_by)
+             VALUES ($1,$2,$3,'participation',$4,$5,$6,'attendance',$7)
+             RETURNING id`,
+            [
+              req.user.org,
+              course.id,
+              title,
+              req.body.weight,
+              maxScore,
+              positionRows[0].next,
+              req.user.sub,
+            ],
+          );
+          itemId = inserted[0].id;
+        }
+
+        const { rows: previousRows } = await client.query(
+          `SELECT student_id, score FROM student_grades WHERE grade_item_id = $1`,
+          [itemId],
+        );
+        const previous = new Map(
+          previousRows.map((row) => [row.student_id, Number(row.score)]),
+        );
+        for (const outcome of outcomes) {
+          await client.query(
+            `INSERT INTO student_grades
+               (organization_id, grade_item_id, student_id, score, source,
+                confirmed_by_teacher, entered_by, updated_by)
+             VALUES ($1,$2,$3,$4,'attendance',true,$5,$5)
+             ON CONFLICT (grade_item_id, student_id)
+             DO UPDATE SET score = EXCLUDED.score, source = 'attendance',
+                           confirmed_by_teacher = true,
+                           updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [req.user.org, itemId, outcome.studentId, outcome.score, req.user.sub],
+          );
+          await recordScoreHistory(client, {
+            orgId: req.user.org,
+            courseId: course.id,
+            itemId,
+            itemTitle: title,
+            studentId: outcome.studentId,
+            studentName: outcome.fullName,
+            oldScore: previous.get(outcome.studentId) ?? null,
+            newScore: outcome.score,
+            action: "attendance",
+            userId: req.user.sub,
+          });
+        }
+        await client.query(
+          `UPDATE grade_sheets SET updated_at = now() WHERE id = $1`,
+          [sheet.id],
+        );
+        await audit(client, req.user.org, req.user.sub, "sync", "attendance_component", sheet.id, {
+          itemId,
+          weight: req.body.weight,
+          students: outcomes.length,
+        });
+        return { itemId, created: !existing[0] };
+      });
+
+      res.json({
+        ok: true,
+        itemId: result.itemId,
+        created: result.created,
+        sessions: sessionRows[0].count,
+        synced: outcomes.length,
+        attendance: outcomes,
+      });
     }),
   );
 
@@ -1631,6 +2024,117 @@ export function registerGradeRoutes(app, deps) {
         transcript: transcriptResponse(record, built),
         publicBaseUrl,
       });
+    }),
+  );
+
+  /* ------------------------- cumulative transcript ------------------------- */
+
+  // A single, print-ready view of every published term. It is always rebuilt
+  // from the immutable sheet snapshots, so it can never drift from the signed
+  // per-term transcript that a student already holds.
+  app.get(
+    "/api/transcripts/student/:studentId/cumulative",
+    authorize("admin"),
+    asyncRoute(async (req, res) => {
+      const studentId = req.params.studentId;
+      const { rows: studentRows } = await pool.query(
+        `SELECT id, student_number, full_name, major FROM students
+          WHERE id = $1 AND organization_id = $2`,
+        [studentId, req.user.org],
+      );
+      const student = studentRows[0];
+      if (!student) throw httpError(404, "دانشجو پیدا نشد.");
+      const { rows: orgRows } = await pool.query(
+        `SELECT name FROM organizations WHERE id = $1`,
+        [req.user.org],
+      );
+      const { rows: sheets } = await pool.query(
+        `SELECT gs.id, gs.course_id, gs.snapshot, gs.verification_code,
+                gs.published_at, t.id AS term_id, t.code AS term_code,
+                t.title AS term_title
+           FROM grade_sheets gs
+           LEFT JOIN academic_terms t ON t.id = gs.term_id
+          WHERE gs.organization_id = $1 AND gs.status = 'published'
+            AND gs.snapshot IS NOT NULL
+            AND EXISTS (
+              SELECT 1
+                FROM jsonb_array_elements(
+                       COALESCE(gs.snapshot->'students', '[]'::jsonb)
+                     ) AS entry
+               WHERE entry->>'studentId' = $2::text
+            )
+          ORDER BY t.code NULLS LAST, gs.snapshot->'course'->>'title'`,
+        [req.user.org, studentId],
+      );
+
+      const termMap = new Map();
+      for (const sheet of sheets) {
+        const snapshot = sheet.snapshot || {};
+        const snapshotCourse = snapshot.course || {};
+        const entry = (snapshot.students || []).find(
+          (row) => String(row.studentId) === String(studentId),
+        );
+        if (!entry) continue;
+        const key = sheet.term_id || "no-term";
+        const bucket = termMap.get(key) || {
+          termId: sheet.term_id,
+          termCode: sheet.term_code || "",
+          termTitle: sheet.term_title || "بدون ترم",
+          courses: [],
+        };
+        bucket.courses.push({
+          sheetId: sheet.id,
+          courseId: snapshotCourse.id || sheet.course_id,
+          code: snapshotCourse.code || "",
+          title: snapshotCourse.title || "",
+          credits: Number(snapshotCourse.credits ?? 0),
+          passingScore: Number(snapshotCourse.passingScore ?? 10),
+          teacherName: snapshotCourse.teacherName || "",
+          average: entry.average ?? null,
+          passed: entry.passed ?? null,
+          verificationCode: sheet.verification_code,
+          publishedAt: sheet.published_at,
+        });
+        termMap.set(key, bucket);
+      }
+
+      const terms = [...termMap.values()].map((term) => {
+        const gpa = computeGpa(term.courses);
+        return {
+          ...term,
+          courses: gpa.courses.map((course) => ({
+            ...course,
+            average: course.average,
+            passed: course.passed,
+            gradePoint: course.gradePoint,
+          })),
+          gpa: gpa.gpa,
+          totalCredits: gpa.totalCredits,
+          passedCredits: gpa.passedCredits,
+          courseCount: term.courses.length,
+        };
+      });
+      const allCourses = terms.flatMap((term) => term.courses);
+      const cumulative = computeGpa(allCourses);
+      const responses = {
+        student: {
+          id: student.id,
+          studentNumber: student.student_number,
+          fullName: student.full_name,
+          major: student.major,
+        },
+        organization: { id: req.user.org, name: orgRows[0]?.name || "" },
+        terms,
+        cumulative: {
+          gpa: cumulative.gpa,
+          totalCredits: cumulative.totalCredits,
+          passedCredits: cumulative.passedCredits,
+          gradedCourses: cumulative.gradedCourses,
+          terms: terms.length,
+        },
+        generatedAt: new Date().toISOString(),
+      };
+      res.json(responses);
     }),
   );
 

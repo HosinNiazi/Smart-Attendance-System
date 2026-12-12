@@ -529,6 +529,18 @@ export function saveGradeItems(courseId, items) {
     body: JSON.stringify({ courseId, items }),
   });
 }
+export function bulkCourseTerm(payload) {
+  return api('/courses/bulk-term', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+export function syncAttendanceComponent(sheetId, payload) {
+  return api(`/grades/sheets/${sheetId}/attendance-component`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
 export function fetchGradeSheets(params = {}) {
   return api(withQuery('/grades/sheets', params));
 }
@@ -600,6 +612,9 @@ export function fetchMyTranscript(termId) {
 }
 export function fetchStudentTranscript(studentId, termId) {
   return api(withQuery(`/transcripts/student/${studentId}`, { termId }));
+}
+export function fetchCumulativeTranscript(studentId) {
+  return api(`/transcripts/student/${studentId}/cumulative`);
 }
 export function fetchMyGradeAnalysis() {
   return api('/transcripts/me/analysis');
